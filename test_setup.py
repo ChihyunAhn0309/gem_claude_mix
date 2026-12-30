@@ -71,6 +71,19 @@ class Bootstrap(unittest.TestCase):
         bridge.interactive_login.assert_not_called()
 
     @unittest.skipIf(WIN,"POSIX shell integration")
+    def test_same_executable_through_alias_only(self):
+        cfg=self.home/".gemini/config/mcp_config.json"
+        cfg.parent.mkdir(parents=True)
+        alias=self.home/"bin-alias"
+        alias.symlink_to(Path(sys.executable).parent, target_is_directory=True)
+        for folder,expected in [(alias, str(alias/Path(sys.executable).name)),(self.bin,sys.executable)]:
+            p=folder/Path(sys.executable).name
+            if not p.exists():
+                p.symlink_to(sys.executable)
+            cfg.write_text(json.dumps({"mcpServers":{"claude-relay":{"command":str(p)}}}))
+            self.assertEqual(setup.registered_python(self.home), expected)
+
+    @unittest.skipIf(WIN,"POSIX shell integration")
     def test_three_signins_ssh_repeat_and_commands(self):
         self.agy.write_text("""#!/bin/sh
 case "$*" in

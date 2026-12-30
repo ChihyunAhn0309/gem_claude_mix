@@ -97,6 +97,25 @@ def native_paths():
                  for paths in (claude, agy))
 
 
+def registered_python(home):
+    # Linux can report /bin/python3 and /usr/bin/python3 on consecutive SSH
+    # sessions. Keep the registered spelling only for an identical directory
+    # and executable, never a different virtual environment or version.
+    current = Path(sys.executable)
+    config = home / ".gemini/config/mcp_config.json"
+    if os.name != "nt" and regular_path(config, directory=False):
+        obj = json.loads(config.read_bytes())
+        servers = obj.get("mcpServers") if isinstance(obj, dict) else None
+        entry = servers.get("claude-relay") if isinstance(servers, dict) else None
+        if isinstance(entry, dict) and isinstance(entry.get("command"), str):
+            old = Path(entry["command"])
+            if (old.is_absolute() and ".." not in old.parts and old.name == current.name
+                    and old.is_file() and current.parent.samefile(old.parent)
+                    and current.samefile(old)):
+                return str(old)
+    return sys.executable
+
+
 def check_registration(home, dest, registration):
     config = home / ".gemini/config"
     hook = json.loads((config / "hooks.json").read_bytes()).get(registration.HOOK_NAME)
@@ -221,7 +240,9 @@ def main():
             bridge = registration.bridge
             if (bridge.CLAUDE, bridge.AGY) != (claude, agy):
                 raise ValueError("계정 명령과 MCP의 CLI 경로가 다릅니다.")
-            registration.register(home, dest, sys.executable, bridge.LEDGER.parent.parent, False)
+            registration._check_path(home / ".gemini/config/mcp_config.json")
+            python = registered_python(home)
+            registration.register(home, dest, python, bridge.LEDGER.parent.parent, False)
             if args.check:
                 check_registration(home, dest, registration)
                 return verify_accounts(bridge, False, False)
@@ -229,7 +250,7 @@ def main():
         print("계정 A", claude, "\n계정 B", path)
         if args.commands_only:
             return 0
-        registration.register(home, dest, sys.executable, bridge.LEDGER.parent.parent, True)
+        registration.register(home, dest, python, bridge.LEDGER.parent.parent, True)
         print("새 터미널에서 claude, claude-2, agy를 사용할 수 있습니다.")
         if args.login:
             remote = args.no_browser or any(os.environ.get(k) for k in ("SSH_CONNECTION","SSH_TTY","SSH_CLIENT"))
