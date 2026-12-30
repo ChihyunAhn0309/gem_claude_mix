@@ -1,5 +1,9 @@
 # AI Relay를 이어서 개선하는 에이전트에게
 
+## 선택형 Codex 자동 배정
+
+Codex CLI에 ChatGPT 구독으로 로그인한 경우 아래의 고정 A+B 규칙보다 이 문단이 우선한다. team/routing.py에서 로컬 배정, 계정별 지원 강도 상한과 대화의 우선순위를 정한다. 세션 훅이나 실행기가 판단하기 어려운 주제는 Gemini가 같은 요청에서 primary를 정한다. 서비스 거절이나 한도는 재배정 사유가 아니다. team/bridge.py와 team/launch.py가 각각 실행과 원장을 검증한다. 로그인 시 dual mixed 일반 배치에서 Astra가 A의 역할을 대신하거나 Opus가 주 담당이고 독립 검산이 필요한 경우 astra_task 한 건을 추가한다. 기본 Claude 전용 설치, 단일 계정과 Carbon 패널은 유지한다. team/codex_peer.py는 ChatGPT 구독과 격리 조건을 확인한다. 프롬프트나 답변을 원장에 쓰지 않는다. 모의 시험은 test_routing.py, test_codex_peer.py, test_launch_astra.py에 있다. 배포 시 SHA256SUMS와 휴대용 ZIP의 DIGEST를 함께 갱신한다.
+
 ## 현재 기본 방식 · Antigravity
 
 사용자는 수동 카드 전달보다 **한 번의 지시로 자동 분배 → 실행 → 비교·검증 → 보고**하는 방식을 원한다. [자동 분업 가이드](ANTIGRAVITY.md)를 먼저 본다. Gemini가 유일한 프로젝트 편집자이며 Claude Code는 각 역할의 결과를 직접 반환한다. 연구용 코드 변경 시 기존 검증을 직접 실행한다. 팀 요청이 명시되거나 이 채팅에서 단계를 켠 경우에만 다른 서비스에 허용된 발췌를 전달한다.

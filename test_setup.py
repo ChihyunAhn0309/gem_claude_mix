@@ -40,7 +40,9 @@ class Bootstrap(unittest.TestCase):
     def test_fresh_repeat_and_conflict(self):
         self.call()
         self.assertFalse(self.work.exists())
-        self.call("--apply","--no-path")
+        notice = self.call("--apply","--no-path").decode("utf-8")
+        self.assertEqual(notice.count("Codex CLI"),1)
+        self.assertIn("미설치·미로그인", notice)
         self.call("--apply","--no-path")
         cfg = self.home/".gemini/config"
         self.assertEqual(len(list((cfg/"skills").glob("*/SKILL.md"))),7)
@@ -59,6 +61,40 @@ class Bootstrap(unittest.TestCase):
         self.call("--commands-only","--no-path")
         self.assertFalse(self.work.exists())
         self.assertTrue((self.bin/("claude-2.cmd" if WIN else "claude-2")).exists())
+
+    def test_explicit_codex_login_check_requires_apply_or_check(self):
+        for options in (("--with-codex",), ("--commands-only", "--with-codex", "--no-path")):
+            with (patch.dict(os.environ, self.env, clear=True),
+                  patch.object(sys, "argv", ["setup.py", *options]), patch.object(sys, "stderr")):
+                with self.assertRaises(SystemExit) as result:
+                    setup.main()
+                self.assertEqual(result.exception.code, 2)
+        self.assertFalse(self.work.exists())
+        self.assertFalse((self.home/".gemini/config").exists())
+
+    def test_codex_login_prompt_is_opt_in_and_follows_account_checks(self):
+        registration = Mock()
+        registration.bridge.CLAUDE, registration.bridge.AGY = self.claude, self.agy
+        self.env["SSH_CONNECTION"] = "synthetic"
+        with (patch.dict(os.environ, self.env, clear=True),
+              patch.dict(sys.modules, {"install_relay":registration}),
+              patch.object(sys, "path", sys.path.copy()),
+              patch.object(setup, "install_commands"),
+              patch.object(setup, "verify_accounts", side_effect=[3,0,0]),
+              patch.object(setup, "check_registration"), patch("builtins.print")):
+            def main(*argv):
+                with patch.object(sys, "argv", ["setup.py", *argv]):
+                    return setup.main()
+
+            self.assertEqual(main("--apply"), 0)
+            self.assertEqual(main("--apply","--with-codex","--login"), 3)
+            registration.register_codex.assert_not_called()
+            self.assertEqual(main("--apply","--with-codex","--login"), 0)
+            registration.register_codex.assert_called_once_with(
+                self.home, self.work, apply=True, login=True, headless=True)
+            registration.register_codex.reset_mock()
+            self.assertEqual(main("--check","--with-codex"), 0)
+            registration.register_codex.assert_called_once_with(self.home, self.work, apply=False)
 
     def test_duplicate_account_cannot_pass(self):
         bridge=Mock()

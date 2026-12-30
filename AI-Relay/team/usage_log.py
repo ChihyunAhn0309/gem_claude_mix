@@ -150,11 +150,12 @@ def _stats(values):
 
 
 def _worker_lines(days, now):
-    """Read once per Claude batch, including chat MCP calls. Display only known labels."""
+    """Read one ledger per batch, including chat MCP calls. Display only known labels."""
     root=bridge.LEDGER
     if _linked(root.parent) or _linked(root):
-        return ["Claude 기록 경로를 확인할 수 없습니다."]
+        return ["작업자 기록 경로를 확인할 수 없습니다."]
     groups=defaultdict(list)
+    codex=defaultdict(list)
     invalid=0
     for file in root.glob("batch-*.json"):
         try:
@@ -168,26 +169,39 @@ def _worker_lines(days, now):
             if days and now-when>dt.timedelta(days=days):
                 continue
             workers=data.get("workers")
-            if not isinstance(workers,list) or not 1<=len(workers)<=2:
+            if not isinstance(workers,list) or not 1<=len(workers)<=3:
                 raise ValueError
             rows=[]
+            gpt=None
             for w in workers:
                 account,role,effort=w["account"],w["role"],w["requested_effort"]
-                if account not in ("A","B") or role not in bridge.ROLES or effort not in EFFORTS:
+                if effort not in EFFORTS:
                     raise ValueError
                 counts=w.get("tokens") or {}
                 output=_number(counts.get("output"))
+                if account=="GPT":
+                    model="gpt-6.3-astra"
+                    if (gpt is not None or role not in ("analyst","builder","optimizer","peer")
+                            or w.get("requested_model")!=model or (counts and counts.get("model")!=model)):
+                        raise ValueError
+                    gpt=((role,effort),(_number(counts.get("input")),_number(counts.get("cache_read")),
+                                        output,w.get("status")=="ok"))
+                    continue
+                if account not in ("A","B") or role not in bridge.ROLES or len(rows)>=2:
+                    raise ValueError
                 chars=_number(w.get("answer_chars"))
                 limit=_number(w.get("max_output"))
                 rows.append(((account,role,effort,limit),
                             (output,chars,w.get("output_notice")=="truncated",w.get("status")=="ok")))
             for key,row in rows:
                 groups[key].append(row)
+            if gpt:
+                codex[gpt[0]].append(gpt[1])
         except (OSError,KeyError,ValueError,TypeError,AttributeError,RecursionError,OverflowError):
             invalid+=1
-    if not groups and not invalid:
-        return []
-    lines=["", "Claude 작업자별 출력 · 앱과 실행기 위임 합산 · 같은 기간, 배치 시작 시각 기준"]
+    lines=[]
+    if groups:
+        lines.extend(["", "Claude 작업자별 출력 · 앱과 실행기 위임 합산 · 같은 기간, 배치 시작 시각 기준"])
     for (account,role,effort,limit),items in sorted(groups.items(),key=lambda x: (*x[0][:3], x[0][3] or 0)):
         outputs,chars,stops,ok=zip(*items)
         label=f"{limit:,}" if limit is not None else "미기록"
@@ -196,9 +210,19 @@ def _worker_lines(days, now):
         lines.append("    출력 토큰  "+_stats(outputs))
         if any(v is not None for v in chars):
             lines.append("    전달 글자  "+_stats(chars))
+    if groups:
+        lines.append("출력 토큰과 전달 글자 수는 단위가 다릅니다. 이전 기록에는 상한·전달 길이·중단 사유가 없을 수 있습니다.")
+    if codex:
+        lines.extend(["", "Codex · GPT-6.3 Astra · 역할과 요청 강도별 관측 토큰 · 배치 시작 시각 기준"])
+        for (role,effort),items in sorted(codex.items()):
+            inputs,cached,outputs,ok=zip(*items)
+            assignment="보조 검산" if role=="peer" else "주 연구"
+            lines.append(f"  {assignment} · {role} · {effort} · 정상 {sum(ok)}/{len(items)}건")
+            lines.append("    입력(캐시 제외)  "+_stats(inputs))
+            lines.append("    캐시 읽기  "+_stats(cached))
+            lines.append("    출력 토큰  "+_stats(outputs))
     if invalid:
-        lines.append(f"확인할 수 없는 Claude 배치 {invalid}건 제외")
-    lines.append("출력 토큰과 전달 글자 수는 단위가 다릅니다. 이전 기록에는 상한·전달 길이·중단 사유가 없을 수 있습니다.")
+        lines.append(f"확인할 수 없는 Codex 또는 Claude 배치 {invalid}건 제외")
     return lines
 
 
@@ -250,7 +274,7 @@ def summary(days=7, *, now=None):
         lines.append("\n일별 총괄 · 현지 시각")
         for date in sorted(daily):
             lines.append(f"  {date}  {_stats(daily[date])}")
-        lines.append("\n실행 설정과 결과별 · Claude 강도는 분석/검토 순서")
+        lines.append("\n실행 설정과 결과별 · Claude 강도는 분석/검토 계획값이며 실제 배정은 아래 작업자 기록을 확인하세요.")
         for mode, samples in sorted(groups.items()):
             level, model, resumed, theory, panel, analysis, review, accounts, opus, outcome = mode
             label = model.removeprefix("gemini-4-")
@@ -273,7 +297,7 @@ def summary(days=7, *, now=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="저장된 Gemini 사용량과 Claude 역할별 출력을 오프라인으로 확인합니다.")
+    parser = argparse.ArgumentParser(description="저장된 Gemini 사용량과 Claude·Codex 역할별 토큰을 오프라인으로 확인합니다.")
     parser.add_argument("--days", type=int, default=7, help="최근 일수, 0은 전체 기간")
     args = parser.parse_args(argv)
     if not 0 <= args.days <= 36500:

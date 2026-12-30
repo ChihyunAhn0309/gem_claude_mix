@@ -24,6 +24,7 @@ class Registration(unittest.TestCase):
         self.script=self.base/"team/session_hook.py"
         self.config=self.home/".gemini/config/mcp_config.json"
         self.hooks=self.config.with_name("hooks.json")
+        self.off=self.config.with_name("ai-relay-astra.off")
         self.skill=self.config.parent/"skills/claude-team/SKILL.md"
         self.state=self.home/".local/state"
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
@@ -38,6 +39,7 @@ class Registration(unittest.TestCase):
         self.assertFalse(self.state.exists())
         self.assertFalse(self.skill.exists())
         self.register()
+        self.assertFalse(list(self.config.parent.glob("ai-relay-astra.*")))
         self.assertTrue(self.state.is_dir())
         self.assertEqual(self.skill.read_bytes(),(self.base/"team/SKILL.md").read_bytes())
         off=(self.skill.parent.parent/"roff"/"SKILL.md").read_text(encoding="utf-8")
@@ -82,6 +84,20 @@ class Registration(unittest.TestCase):
         self.hooks.write_bytes(raw)
         self.register()
         self.assertEqual(self.hooks.read_bytes(),raw)
+
+    def test_default_codex_notice_and_explicit_opt_out_without_cli(self):
+        with mock.patch.object(setup.subprocess, "run") as run:
+            with contextlib.redirect_stdout(io.StringIO()) as log:
+                self.register()
+            self.assertEqual(log.getvalue().count("Codex CLI"), 1)
+            self.assertIn("자동 참여", log.getvalue())
+            self.assertIn("미설치·미로그인", log.getvalue())
+            self.off.write_bytes(b"manual opt out")
+            with contextlib.redirect_stdout(io.StringIO()) as log:
+                self.register()
+            self.assertIn("Codex를 제외", log.getvalue())
+            self.assertEqual(self.off.read_bytes(), b"manual opt out")
+            run.assert_not_called()
 
     def test_conflicting_or_invalid_hooks_are_blocked_before_any_write(self):
         self.hooks.parent.mkdir(parents=True)
@@ -177,6 +193,82 @@ class Registration(unittest.TestCase):
             self.assertFalse(self.skill.exists())
             self.assertFalse(self.hooks.exists())
             self.assertEqual(self.config.read_bytes(),raw)
+
+
+class CodexRegistration(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.home / "Documents/AI-Relay"
+        self.script = self.root / "team/codex_peer.py"
+        self.script.parent.mkdir(parents=True)
+        self.script.touch()
+        self.off = self.home / ".gemini/config/ai-relay-astra.off"
+        self.run = self.enterContext(mock.patch.object(setup.subprocess, "run"))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    @staticmethod
+    def check(status="ready", model="gpt-6.3-astra", efforts=("medium", "high")):
+        data = {"status":status, "model":model, "efforts":efforts}
+        return mock.Mock(stdout=json.dumps(data).encode(), returncode=int(status != "ready"))
+
+    def verify(self, apply=True, login=False, headless=False):
+        setup.register_codex(self.home, self.root, apply=apply, login=login, headless=headless)
+
+    def test_ssh_login_then_ready_and_idempotent(self):
+        self.run.side_effect = [self.check("login_required"),mock.Mock(),self.check()]
+        self.verify(login=True, headless=True)
+        self.assertEqual([c.args[0][4:] for c in self.run.call_args_list],
+                         [["check"],["login","--device-auth"],["check"]])
+        self.assertFalse(self.off.parent.exists())
+        self.run.side_effect = [self.check(),self.check()]
+        with mock.patch.object(setup, "_replace") as replace:
+            self.verify(login=True)
+            self.verify(apply=False)
+            replace.assert_not_called()
+        self.assertEqual(self.run.call_count,5)
+
+    def test_check_needs_no_files_and_login_revalidated(self):
+        self.run.return_value = self.check()
+        self.verify(apply=False)
+        self.assertFalse(self.off.parent.exists())
+        self.run.side_effect = [self.check("login_required"),mock.Mock(),self.check("subscription_not_confirmed")]
+        with self.assertRaises(ValueError):
+            self.verify(login=True)
+        self.assertFalse(self.off.parent.exists())
+
+    def test_no_login_or_activation_on_invalid_status(self):
+        for reply in (self.check("subscription_not_confirmed"),self.check("cli_missing"),
+                      self.check("model_unavailable"),self.check(model="gpt-6.2-sol"),
+                      self.check(efforts=[]),mock.Mock(stdout=b"{}"),mock.Mock(stdout=b"not json")):
+            self.run.reset_mock()
+            self.run.return_value = reply
+            with self.assertRaises(ValueError):
+                self.verify(login=True)
+            self.assertEqual(self.run.call_count,1)
+            self.assertFalse(self.off.parent.exists())
+
+    def test_manual_opt_out_prevents_checks_and_login(self):
+        self.off.parent.mkdir(parents=True)
+        self.off.write_bytes(b"custom")
+        with self.assertRaises(ValueError):
+            self.verify(login=True)
+        self.assertEqual(self.off.read_bytes(), b"custom")
+        self.off.unlink()
+        self.off.mkdir()
+        with self.assertRaises(ValueError):
+            self.verify(apply=False)
+        self.run.assert_not_called()
+
+    def test_broken_opt_out_symlink_never_follows_target(self):
+        self.off.parent.mkdir(parents=True)
+        try:
+            self.off.symlink_to(self.home/"missing")
+        except OSError:
+            self.skipTest("Symlink creation unavailable")
+        with self.assertRaises(ValueError):
+            self.verify(login=True)
+        self.assertTrue(self.off.is_symlink())
+        self.run.assert_not_called()
 
 
 class HookCommand(unittest.TestCase):

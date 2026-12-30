@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from command_paths import install_commands, _wrapper
 
 # The portable four-file release used a ZIP. GitHub exposes its individual sources.
-DIGEST = "9c63e665869b8924b513b11cc524185bcf10fd4fff7029c9fd5de22d41b4c463"
+DIGEST = "8390d2c97637a59840f1d14d6144e613f3893c8f0f5ab0bab9ef2e57a2f05891"
 ARCHIVE = ROOT / "AI-Relay.zip"
 
 
@@ -194,13 +194,17 @@ def main():
     actions.add_argument("--apply", action="store_true", help="도구와 개인 명령을 설치")
     actions.add_argument("--commands-only", action="store_true", help="기존 Relay는 유지하고 claude-2만 설정")
     actions.add_argument("--check", action="store_true", help="설치 경로와 로그인 상태 점검")
-    parser.add_argument("--install-cli", action="store_true", help="빠진 CLI를 공식 배포처에서 설치")
+    parser.add_argument("--install-cli", action="store_true", help="빠진 Claude Code와 Antigravity CLI를 설치")
     parser.add_argument("--login", action="store_true", help="빠진 로그인만 대화식으로 연결")
+    parser.add_argument("--with-codex", action="store_true",
+                        help="선택 사항으로 Codex의 ChatGPT 로그인을 검사합니다. --login을 함께 쓰면 미로그인 시 로그인합니다.")
     parser.add_argument("--no-path", action="store_true", help="PATH와 셸 설정 유지")
-    parser.add_argument("--no-browser", action="store_true", help="agy 로그인 URL 출력")
+    parser.add_argument("--no-browser", action="store_true", help="agy 로그인 URL 출력 및 Codex 기기 인증")
     args = parser.parse_args()
     if (args.login or args.install_cli) and not args.apply:
         parser.error("--login, --install-cli는 --apply와 함께 사용하세요.")
+    if args.with_codex and not (args.apply or args.check):
+        parser.error("--with-codex는 --apply 또는 --check와 함께 사용하세요.")
     if sys.version_info < (3, 11):
         print("Python 3.11 이상이 필요합니다.")
         return 2
@@ -237,6 +241,8 @@ def main():
                 raise ValueError("먼저 --apply로 설치하세요.")
             sys.path.insert(0, str(dest))
             import install_relay as registration
+            if args.with_codex and not hasattr(registration, "register_codex"):
+                raise ValueError("Codex를 지원하는 Relay를 먼저 설치하세요.")
             bridge = registration.bridge
             if (bridge.CLAUDE, bridge.AGY) != (claude, agy):
                 raise ValueError("계정 명령과 MCP의 CLI 경로가 다릅니다.")
@@ -245,6 +251,8 @@ def main():
             registration.register(home, dest, python, bridge.LEDGER.parent.parent, False)
             if args.check:
                 check_registration(home, dest, registration)
+                if args.with_codex:
+                    registration.register_codex(home, dest, apply=False)
                 return verify_accounts(bridge, False, False)
         path = install_commands(home, claude, agy, update_path=not args.no_path)
         print("계정 A", claude, "\n계정 B", path)
@@ -252,9 +260,13 @@ def main():
             return 0
         registration.register(home, dest, python, bridge.LEDGER.parent.parent, True)
         print("새 터미널에서 claude, claude-2, agy를 사용할 수 있습니다.")
+        remote = args.no_browser or any(os.environ.get(k) for k in ("SSH_CONNECTION","SSH_TTY","SSH_CLIENT"))
         if args.login:
-            remote = args.no_browser or any(os.environ.get(k) for k in ("SSH_CONNECTION","SSH_TTY","SSH_CLIENT"))
-            return verify_accounts(bridge, True, remote)
+            status = verify_accounts(bridge, True, remote)
+            if status:
+                return status
+        if args.with_codex:
+            registration.register_codex(home, dest, apply=True, login=args.login, headless=remote)
         return 0
     except (OSError, ValueError, BadZipFile, subprocess.SubprocessError, RuntimeError) as exc:
         print("설정 중지", exc)

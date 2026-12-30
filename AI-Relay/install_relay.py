@@ -6,6 +6,7 @@ import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 
@@ -17,32 +18,38 @@ import shortcuts
 # Each digest is for the original bytes of this particular skill, including EOLs.
 OLDER_SKILLS = {
     "r2": {
+        "2390d7b50d37530951b5b2a79b0ecd80d329acbc95118f19bb9e76eb997b884c",
         "4a405574dbbf6e9d98b68420920fb68404a12d86089163084417e94247249f8a",
         "11998c70b3e1e568ccb7d0c5503ad20f645e365a634cc759522e214a39ef97bb",
     },
     "r1": {
+        "cc6bce835cdd198822b4cbad9fd3ae8588818c5d81fa9b947ef938f112063eab",
         "a855bc97ab82d4549cb35823bbc6944f43112cba57102275c60c6d9aaf81947d",
         "6612019f40f2b2779c86d4b2c187079bf997075f4dbfade9c44c8501ae31b7d1",
     },
     "claude-team": {
+        "7bd2ec902b38f3eefb9a9b681e6be823a33d7c5443374c5e706d5a48de253768",
         "ea39394cf76ba0f98f15a6b3783afd15a2bd3aeb840ab7a05f3738934549ab6b",
         "c6d2f975ab1579c20bf7f23081b785c74a3dafc60ed5928b87bca598fc8ae493",
         "2c775777f1dfd24b00ada0a9470ba59acfaa1f5898a58d18ed6e35fd6b42367a",
         "375c940deb799f0d6cc0f5be11680500dcf336d245b9f3fba8dd9f6f09ae06fd",
     },
     "r3": {
+        "fac77b5c0161c00f3d88da73e21f2a733156dd8180ea196d45a06b2eb28ef194",
         "f3940ffc32cc8b7b02df55808d75d91ab922c80e4c84c1b876a6712077e93816",
         "c088332c6c4f692529ea3a860dbf12db0a37029fdef5118ca2dfce172a1a01bb",
         "3842e5b5d059e8bd80218c80500583d3378bd1898c06eda2a9830d6556df1876",
         "f6ded598c5a4f555c9e084732a85e7ee3c9cf04e43f9dc023e97ba8a55cba513",
     },
     "r4": {
+        "b87eac90dfd819db769276f9e70ee47be6580ce44db442c2b2b9f34e31773f49",
         "3eb34ef9491d1739ba0508f0651f2df77ebd7c248bb2b9ec783a82343fe27593",
         "1d9cf8f94f841e07027dae45dcb9ab578269454d3aac666d77d89d1ebc1eb025",
         "7e715984dc6c6e4924d04749c6390df1a42498af46e34924f0b385c3d9444f86",
         "30987d2a8a966c12ab7bcc9598b96c66e91c9512a9d9c17957c972de99dadbb2",
     },
     "r5": {
+        "c5ea8d68c8a93d391be2912952bba4f2c223a913072d04e6f64502e1a2e2c41c",
         "897b3da80c4526f027c98c54f8b010e846f7515a8bf25b41dacaec39bcbd0c6b",
         "184fb63c12a226ccfefa742240e8381ff70a7a1482102da01b006878ebc182d8",
         "66c22d85df6175eb0c5dc6e5a286cf739b94148c9bd0ee46f776e20fa6a534f3",
@@ -134,6 +141,53 @@ def _replace(path, old, new):
         temp.unlink(missing_ok=True)
 
 
+def _codex_disabled(home):
+    try:
+        (home/".gemini/config/ai-relay-astra.off").lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def register_codex(home, root, *, apply, login=False, headless=False):
+    """Explicit health check and optional login only. Runtime checks account availability."""
+    if root != home/"Documents"/"AI-Relay" or (login and not apply):
+        raise ValueError("Codex 등록 경로 또는 로그인 옵션을 확인하세요.")
+    if _codex_disabled(home):
+        raise ValueError("ai-relay-astra.off 설정으로 Codex가 꺼져 있습니다. 설정과 로그인은 그대로 유지합니다.")
+    script = root/"team/codex_peer.py"
+    _check_path(script)
+    if not script.is_file():
+        raise ValueError("Codex를 지원하는 Relay를 먼저 설치하세요.")
+    cmd = [sys.executable, "-I", "-B", str(script)]
+
+    def check():
+        proc = subprocess.run([*cmd, "check"], cwd=root, capture_output=True, timeout=60)
+        info = json.loads(proc.stdout)
+        if not isinstance(info, dict) or (info.get("status") == "ready" and proc.returncode):
+            raise ValueError("Codex CLI 상태를 확인하지 못했습니다.")
+        return info
+
+    info = check()
+    if login and info.get("status") == "login_required":
+        print("Codex · ChatGPT 구독 계정으로 로그인하세요.", flush=True)
+        flags = ["--device-auth"] if headless else []
+        subprocess.run([*cmd, "login", *flags], cwd=root, check=True)
+        info = check()
+    if info.get("status") == "cli_missing":
+        raise ValueError("Codex CLI를 먼저 설치하세요. https://developers.openai.com/codex/cli/")
+    if info.get("status") == "login_required":
+        raise ValueError("codex login으로 ChatGPT 계정에 로그인하면 다음 연구부터 자동으로 참여합니다.")
+    efforts = info.get("efforts")
+    if (info.get("status") != "ready" or info.get("model") != "gpt-6.3-astra"
+            or not isinstance(efforts, list)
+            or not any(e in efforts for e in ("low", "medium", "high", "xhigh", "max"))):
+        raise ValueError("Codex의 ChatGPT 구독 인증과 GPT-6.3 Astra 지원 여부를 확인하세요.")
+    print("Codex ready · ChatGPT 로그인 및 GPT-6.3 Astra 지원 확인")
+
+
 def register(home, root, python, state, apply):
     if root != home/"Documents"/"AI-Relay":
         raise ValueError("기본 경로인 사용자 홈의 Documents/AI-Relay에서 실행하세요. 보호 검사 명령이 이 폴더를 참조합니다.")
@@ -185,11 +239,17 @@ def register(home, root, python, state, apply):
     for change in changes:
         _replace(*change)
     print("등록 확인 완료. Antigravity를 새로 열고 로그인과 실행 여부를 별도로 확인하세요.")
+    if _codex_disabled(home):
+        print("ai-relay-astra.off 설정으로 Codex를 제외하고 Gemini와 Claude만 사용합니다.")
+    else:
+        print("Codex CLI에서 ChatGPT로 로그인하고 Astra 사용이 가능하면 공개·가상 dual 과제에 자동 참여합니다."
+              " 미설치·미로그인 시 Gemini와 Claude만 사용합니다. 끄려면 ~/.gemini/config/ai-relay-astra.off 파일을 만드세요.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply",action="store_true",help="개인 스킬, 로컬 MCP 서버, 전역 대화 훅을 등록합니다.")
+    parser.add_argument("--with-codex",action="store_true",help="선택 사항으로 기존 ChatGPT 로그인과 Astra 지원을 검사합니다.")
     args = parser.parse_args()
     if sys.version_info < (3,11):
         print("Python 3.11 이상이 필요합니다.")
@@ -203,8 +263,10 @@ def main():
         if not available:
             return 2
         register(Path.home(),ROOT,sys.executable,bridge.LEDGER.parent.parent,args.apply)
+        if args.with_codex:
+            register_codex(Path.home(), ROOT, apply=args.apply)
         return 0
-    except (OSError,UnicodeError,json.JSONDecodeError,RecursionError):
+    except (OSError,UnicodeError,json.JSONDecodeError,RecursionError,subprocess.SubprocessError):
         print("기존 파일, 쓰기 권한, MCP와 훅 JSON을 확인하세요. 기존 로그인은 변경하지 않습니다.")
     except ValueError as exc:
         print(str(exc))

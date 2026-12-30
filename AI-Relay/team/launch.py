@@ -1,4 +1,4 @@
-"""Run one Gemini-led Claude team request. --preview is completely offline."""
+"""Run one Gemini-led team request. --preview is completely offline."""
 
 import argparse
 from contextlib import chdir
@@ -12,8 +12,8 @@ import sys
 import uuid
 
 if __package__:
-    from . import bridge, guard_files, focused, local_ops, usage_log
-    from .levels import PROFILES, auto_level, team_plan, DEFAULT_LEVEL, DEFAULT_LEAD, DEFAULT_OPUS, CLAUDE_EFFORTS
+    from . import bridge, guard_files, focused, local_ops, usage_log, routing, session_hook
+    from .levels import PROFILES, auto_level, team_plan, DEFAULT_LEVEL, DEFAULT_LEAD, DEFAULT_OPUS, CLAUDE_EFFORTS, PREVIOUS
     from .gemini_peer import read_turn
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,13 +22,15 @@ else:
     import usage_log
     import bridge
     import guard_files
-    from levels import PROFILES, auto_level, team_plan, DEFAULT_LEVEL, DEFAULT_LEAD, DEFAULT_OPUS, CLAUDE_EFFORTS
+    import routing
+    import session_hook
+    from levels import PROFILES, auto_level, team_plan, DEFAULT_LEVEL, DEFAULT_LEAD, DEFAULT_OPUS, CLAUDE_EFFORTS, PREVIOUS
     from gemini_peer import read_turn
 
 
 SETTINGS = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
 TOOL = "mcp(claude-relay/delegate)"
-ACCOUNT_NAMES = {"dual": "dual (A Team + B Pro)", "A": "A Team", "B": "B Pro"}
+ACCOUNT_NAMES = {"dual": "dual (A Team + B Pro)", "A": "A Team", "B": "B Pro", "GPT": "Codex"}
 DENIED = re.compile(r"denied|not (?:approved|allowed)|requires? (?:approval|permission)"
                     r"|permission (?:rejected|blocked)|권한|승인.*거부", re.I)
 
@@ -43,21 +45,44 @@ def choose_plan(raw, task, accounts="dual", **options):
     raise ValueError("수준은 1~5 또는 auto로 입력하세요.")
 
 
-def show_plan(plan, folder):
+def show_plan(plan, folder, task=None):
     print(f"작업 폴더  {folder}")
     print(f"L{plan['level']} {plan['label']}  ·  Gemini 총괄  {plan['gemini_model']}  "
           f"(effort {plan['gemini_effort']})")
     mode = plan["accounts"]
     low, high = plan["min_workers"], plan["max_workers"]
     count = str(high) if low == high else f"{low}~{high}"
-    print(f"Claude Code  ·  {ACCOUNT_NAMES[mode]}  ·  한 배치에 {count}명")
+    automatic = routing.eligible(plan)
+    choice = routing.recommend(task) if task and automatic else None
+    if choice == "astra":
+        print(f"Codex 주 연구  ·  한 배치에 {count}명")
+    else:
+        print(f"Claude 기본 구성  ·  {ACCOUNT_NAMES[mode]}  ·  한 배치에 {count}명")
     limits=bridge.output_limits(plan)
-    print("요청별 출력 상한(추론 포함)  " + "  ·  ".join(f"{a} {n:,}" for a,n in limits.items()))
+    if choice == "astra":
+        limits = {"B":limits["B"]} if high == 2 else {}
+    if limits:
+        print("Claude 요청별 출력 상한(추론 포함)  " + "  ·  ".join(f"{a} {n:,}" for a,n in limits.items()))
     if mode == "dual":
-        print("두 계정에 공유해도 되는 공개 자료나 가상 예제만 사용하세요.")
-        print("B는 별도 자료 없이 짧은 일반화 문제나 가상 문제만 받습니다.")
+        print("모든 작업자에게 공유해도 되는 공개 자료나 가상 예제만 사용하세요.")
+        if "B" in limits:
+            print("B는 별도 자료 없이 짧은 일반화 문제나 가상 문제만 받습니다.")
     for role, spec in plan["roles"].items():
-        print(f"  {spec['account']}  {role:<9} {spec['model']}  {spec['effort']}")
+        if spec["account"] in limits:
+            model = PREVIOUS if choice == "astra" else spec["model"]
+            print(f"  {spec['account']}  {role:<9} {model}  {spec['effort']}")
+    if automatic:
+        label = {"astra":"Astra", "opus":"Opus", None:"대화 문맥과 Gemini 판단"}[choice]
+        print(f"주 연구원 자동 배정  ·  {label}  ·  Codex 포함")
+        level = plan["level"]
+        if choice != "astra":
+            target = routing.target(level, "opus")
+            if target:
+                optional = "필요시 " if level == 3 else ""
+                print(f"  Opus 주 연구 시  ·  Astra 보조 검산 {optional}{target} 목표")
+        if choice != "opus":
+            print(f"  Astra 주 연구 시  ·  A 대신 {routing.MODEL} {routing.target(level, 'astra')} 목표"
+                  "  ·  B 참여 시 Opus 5.5")
     if plan["panel"]:
         print(f"추가 독립 검산  {plan['peer']}  ·  별도 Gemini 요청 1회")
     print("Gemini가 분담할 범위를 정한 뒤 결과를 독립적으로 확인하고 보고합니다.")
@@ -125,20 +150,28 @@ def verify_files(folder, batch, level, initial_digest):
     return False
 
 
-def delegation_note(plan):
+def delegation_note(plan, route=None):
     """Bind the lead's assignment to the same account policy as the bridge."""
     if plan["accounts"] != "dual":
         return (f"필요한 경우 {ACCOUNT_NAMES[plan['accounts']]} 작업자 한 명에게만 분담한다. "
                 "그 계정에 공유가 허용된 최소 자료만 전달한다.\n")
-    if plan["min_workers"] == 2:
+    if route:
+        count = "jobs에 주 연구 analyst/builder/optimizer 중 한 명"
+        if plan["min_workers"] == 2:
+            count += "과 B critic/tester 중 한 명을 함께 넣는다. "
+        elif plan["max_workers"] == 2:
+            count += "을 넣고 필요시 독립적인 B critic/tester 한 명을 추가한다. "
+        else:
+            count += "만 넣는다. "
+    elif plan["min_workers"] == 2:
         count = ("한 배치에 A와 B 각 한 명씩. 연구 analyst+critic, 구현 builder+tester, "
                  "최적화 optimizer+tester 권장. 각 쌍은 A+B 순서다. ")
     elif plan["max_workers"] == 2:
         count = "유용한 역할 한 명을 선택하고 별도 독립 과제가 있으면 A와 B 각 한 명까지 맡긴다. "
     else:
         count = "필요한 경우 작업자 한 명에게만 분담한다. "
-    routes = "" if plan["min_workers"] == 2 else "A analyst/builder/optimizer, B critic/tester. "
-    return (f"{count}{routes}jobs에 계정 필드 금지. 양쪽에 허용된 공개·가상 자료만 쓴다. "
+    routes = "" if route or plan["min_workers"] == 2 else "A analyst/builder/optimizer, B critic/tester. "
+    return (f"{count}{routes}jobs에 계정 필드 금지. 모든 작업자에게 허용된 공개·가상 자료만 쓴다. "
             "B는 role과 독립적 일반화·가상 문제 task(900자 이내)만, context 필드를 생략한다. "
             "B에 파일·경로·계정명·이메일·사용자 정보·원자료·A의 답을 보내지 않는다. "
             "안전한 분담이 불가능하면 위임을 멈추고 보고한다.\n")
@@ -157,9 +190,23 @@ def run_gemini(task, plan, folder, batch, settings, protected=(), *, thread=None
     peer_note=("추가 검산을 요청했다. 같은 delegate 호출에 panel=true를 넣고 jobs와 별개의 최상위 "
                "peer_task에 900자 이내의 독립적 공개·가상 검산 문제를 준다. 작업자 답, 원본, 경로를 담지 않는다. "
                if plan["panel"] else "추가 Gemini 호출은 하지 않는다. ")
-    fixed=json.dumps({"action":"run","batch":batch,**{k:plan[k] for k in
-        ("level","accounts","lead","opus","claude_effort","panel")}},separators=(",",":"))
     previous = thread.conversation if thread is not None else None
+    fields = {"action":"run","batch":batch,**{k:plan[k] for k in
+              ("level","accounts","lead","opus","claude_effort","panel")}}
+    policy = ""
+    route = None
+    if routing.eligible(plan):
+        prior = session_hook.previous_primary(previous) if previous else None
+        choice = routing.recommend(task, prior)
+        route = choice or "auto"
+        if choice:
+            fields["primary"] = choice
+        policy = routing.policy_prompt(level, choice) + "\n"
+        if not choice:
+            policy += "Include primary=opus or primary=astra in the single delegate call.\n"
+        if observation is not None:
+            observation["route_requested"] = route
+    fixed=json.dumps(fields,separators=(",",":"))
     prefix = "" if theory else f"/claude-team L{level} "
     if theory:
         settings = focused.theory_settings(settings)
@@ -170,7 +217,7 @@ def run_gemini(task, plan, folder, batch, settings, protected=(), *, thread=None
     prompt = (f"{prefix}Gemini가 총괄한다. {scope}\n{followup}{peer_note}"
               f"claude-relay의 delegate 호출 시 아래 JSON의 키·값·자료형을 유지하고 작업 내용을 추가한다.\n{fixed}\n"
               "계정 전환·재시도 금지. 근거는 한 번만 주고, 작업자 답을 반복하지 말고 검증 결과와 한계를 종합한다.\n"
-              f"{delegation_note(plan)}"
+              f"{delegation_note(plan,route)}{policy}"
               f"{guard_note}사용자 요청\n{task}")
     cmd = [bridge.AGY, "--model", plan["gemini_model"], "--effort", plan["gemini_effort"],
            "-p", prompt, "--no-server", "--output-format", "stream-json", "--print-timeout", "35m",
@@ -180,6 +227,8 @@ def run_gemini(task, plan, folder, batch, settings, protected=(), *, thread=None
     env.update(AI_RELAY_COMPACT="1", AI_RELAY_LEVEL=str(level), AI_RELAY_BATCH=batch, AI_RELAY_ACCOUNTS=plan["accounts"])
     env.update(AI_RELAY_LEAD=plan["lead"], AI_RELAY_OPUS=plan["opus"],
                AI_RELAY_CLAUDE_EFFORT=plan["claude_effort"],AI_RELAY_PANEL=str(int(plan["panel"])))
+    if route:
+        env["AI_RELAY_PRIMARY"] = route
     if previous:
         cmd.extend(["--conversation", previous])
     proc = (focused.invoke_theory(bridge.invoke, cmd, env, 2130) if theory else
@@ -234,29 +283,67 @@ def run_gemini(task, plan, folder, batch, settings, protected=(), *, thread=None
     return result["conversation_id"] if thread is not None else True
 
 
-def report_workers(batch, level, accounts="dual",plan=None):
-    """A Gemini response by itself does not establish that Claude actually ran."""
+def _worker_route(record, plan, requested):
+    """Resolve ledger assignments against the launcher's trusted choice and level."""
+    primary = record.get("primary")
+    if requested is None:
+        if "primary" in record or "astra" in record:
+            raise ValueError("unexpected route")
+        return None, None
+    if (primary not in ("opus", "astra") or requested not in ("auto", primary)
+            or plan["accounts"] != "dual" or plan["opus"] != "mixed" or plan["panel"]):
+        raise ValueError("wrong primary")
+    level = plan["level"]
+    if "astra" not in record and primary == "opus" and level <= 3:
+        return primary, None
+    target = routing.target(level, primary)
+    spec = record.get("astra")
+    mode = "primary" if primary == "astra" else "peer"
+    if (not target or not isinstance(spec, dict) or spec.get("mode") != mode
+            or spec.get("target") != target or spec.get("effort") not in routing.EFFORTS
+            or spec["effort"] != routing.choose(level, primary, [spec["effort"]])
+            or spec.get("limited") is not (spec["effort"] != target)):
+        raise ValueError("wrong Astra effort")
+    return primary, spec
+
+
+def report_workers(batch, level, accounts="dual",plan=None, *, observation=None):
+    """A Gemini response by itself does not establish that every worker actually ran."""
     plan = plan or team_plan(level, accounts)
     try:
         record = json.loads(bridge.ledger_file(batch).read_text(encoding="utf-8"))
         if not isinstance(record, dict) or record.get("batch") != batch:
             raise ValueError("unrelated record")
     except (OSError, ValueError, RecursionError):
-        print("Claude 위임 미검증 · 일치하는 배치 기록이 없습니다. 단독 처리하거나 연결에 실패했을 수 있습니다.")
+        label = "Relay" if (observation or {}).get("route_requested") else "Claude"
+        print(f"{label} 위임 미검증 · 일치하는 배치 기록이 없습니다. 단독 처리하거나 연결에 실패했을 수 있습니다.")
         return False
+    try:
+        primary, astra = _worker_route(record, plan, (observation or {}).get("route_requested"))
+    except ValueError:
+        print("분업 미검증 · 주 연구원 또는 Astra 배정 기록이 요청과 일치하지 않습니다.")
+        return False
+    extra = int(bool(astra) and primary == "opus")
     actual = record.get("level")
     status = record.get("status")
     workers = record.get("workers")
     mode = record.get("accounts")
     display_mode = ACCOUNT_NAMES.get(mode, "미확인") if isinstance(mode, str) else "미확인"
-    print(f"Claude 배치 기록  ·  적용 수준 {f'L{actual}' if type(actual) is int else '미확인'}  ·  {display_mode}  ·  {status}")
+    label = "Relay" if primary else "Claude"
+    if primary:
+        display_mode = "주 연구원 배정 " + ("Astra" if primary == "astra" else "Opus")
+    print(f"{label} 배치 기록  ·  적용 수준 {f'L{actual}' if type(actual) is int else '미확인'}  ·  {display_mode}  ·  {status}")
+    if astra and astra["limited"]:
+        print(f"  제한된 구성 · Astra 목표 {astra['target']} → 요청 {astra['effort']}")
     ok = (status == "ok" and type(actual) is int and actual == level and mode == accounts
           and record.get("lead")==plan["lead"] and record.get("opus")==plan["opus"]
           and record.get("panel") is plan["panel"]
           and type(record.get("worker_calls")) is int
           and isinstance(workers, list) and len(workers) == record.get("worker_calls")
-          and plan["min_workers"] <= len(workers) <= plan["max_workers"])
+          and plan["min_workers"] + extra <= len(workers) <= plan["max_workers"] + extra)
     if isinstance(workers, list):
+        if primary and record.get("roles") != [w.get("role") for w in workers if isinstance(w, dict)]:
+            ok = False
         seen_roles, seen_accounts = set(), set()
         for worker in workers:
             if not isinstance(worker, dict):
@@ -264,13 +351,18 @@ def report_workers(batch, level, accounts="dual",plan=None):
                 continue
             role = worker.get("role")
             account = worker.get("account")
-            if (not isinstance(role, str) or role not in plan["roles"] or account not in ("A", "B")
+            if (not isinstance(role, str) or (role not in plan["roles"] and not (extra and role == "peer"))
+                    or account not in ("A", "B", "GPT")
                     or role in seen_roles or account in seen_accounts):
                 ok = False
                 continue
             seen_roles.add(role)
             seen_accounts.add(account)
-            expected = plan["roles"][role]
+            expected = plan["roles"].get(role)
+            if role == "peer" or (primary == "astra" and expected["account"] == "A"):
+                expected = {"account":"GPT", "model":routing.MODEL, "effort":astra["effort"]}
+            elif primary == "astra":
+                expected = dict(expected, model=PREVIOUS)
             counts = worker.get("tokens")
             total = "미확인"
             if not isinstance(counts, dict) or counts.get("model") != expected["model"]:
@@ -284,7 +376,8 @@ def report_workers(batch, level, accounts="dual",plan=None):
             print(f"  {ACCOUNT_NAMES[account]}  ·  {role}  {worker.get('status')}  ·  "
                   f"요청 모델 {worker.get('requested_model', '미확인')}  "
                   f"effort {worker.get('requested_effort', '미확인')}")
-            print(f"  Claude {account} 관측 토큰  {total}  ·  입력·출력·캐시 합계")
+            provider = "Codex" if account == "GPT" else f"Claude {account}"
+            print(f"  {provider} 관측 토큰  {total}  ·  입력·출력·캐시 합계")
             if (isinstance(counts,dict) and type(counts.get("output")) is int
                     and type(worker.get("max_output")) is int and type(worker.get("answer_chars")) is int):
                 print(f"    출력 {counts['output']:,}토큰  ·  요청 상한 {worker['max_output']:,}"
@@ -296,7 +389,14 @@ def report_workers(batch, level, accounts="dual",plan=None):
             ok = (ok and account == expected["account"] and worker.get("status") == "ok"
                   and worker.get("requested_model") == expected["model"]
                   and worker.get("requested_effort") == expected["effort"] and worker.get("tools_allowed") is False)
-        if plan["min_workers"] == 2 and seen_accounts != {"A", "B"}:
+        if ("GPT" in seen_accounts) != bool(astra):
+            ok = False
+        if primary and ("GPT" if primary=="astra" else "A") not in seen_accounts:
+            ok = False
+        required = {"GPT" if primary == "astra" else "A", "B"}
+        if extra:
+            required.add("GPT")
+        if plan["min_workers"] == 2 and seen_accounts != required:
             ok = False
     if plan["panel"]:
         peer=record.get("peer")
@@ -310,9 +410,11 @@ def report_workers(batch, level, accounts="dual",plan=None):
         ok=ok and observed
         print(f"추가 검산 모델  {plan['peer']}  ·  관측 토큰 {tokens['total']:,}" if observed else "추가 검산 응답 미확인")
     if ok:
-        print("Claude 응답 기록을 확인했습니다. 데이터 품질과 연구 결론은 별도 검증이 필요합니다.")
+        if primary and observation is not None:
+            observation["primary"] = primary
+        print(f"{label} 응답 기록을 확인했습니다. 데이터 품질과 연구 결론은 별도 검증이 필요합니다.")
     else:
-        print(f"Claude 분업 미검증 · 요청한 L{level} {accounts}의 모든 응답을 확인하지 못했습니다.")
+        print(f"{label} 분업 미검증 · 요청한 L{level} {accounts}의 모든 응답을 확인하지 못했습니다.")
     return ok
 
 
@@ -351,7 +453,7 @@ def launch(task, plan, folder, protected=(), *, thread=None, theory=False):
         code = 130
     finally:
         intact = theory or verify_files(folder, batch, plan["level"], initial_digest)
-    verified = report_workers(batch, plan["level"], plan["accounts"], plan)
+    verified = report_workers(batch, plan["level"], plan["accounts"], plan, observation=observation)
     outcome = ("interrupted" if code == 130 else "failed" if not success else
                "complete" if intact and verified else "unverified")
     saved = usage_log.record(batch, plan, observation.get("usage"),
@@ -366,6 +468,8 @@ def launch(task, plan, folder, protected=(), *, thread=None, theory=False):
         return 3
     if thread is not None:
         thread.commit(success, usage=observation.get("cumulative"))
+        if observation.get("primary") and not session_hook.remember_primary(success, observation["primary"]):
+            print("주 연구원 기록을 저장하지 못했습니다. 다음 요청에서 다시 판단합니다.")
         print("재개 기록을 저장했습니다. 같은 작업 폴더와 설정에서 기간 제한 없이 이어갈 수 있습니다.")
     return 0
 
@@ -377,7 +481,7 @@ def main(argv=None):
         print("  2  이어서        기간 제한 없이 같은 폴더의 마지막 성공 대화를 이어갑니다.")
         print("  3  독립 문제     공개·가상 지문만으로 풀 때 사용합니다. 파일·검색·명령은 쓰지 않습니다.")
         print("  4  상태 점검     배정, Claude 로그인과 각 구독 잔량을 확인합니다.")
-        print("  5  사용 기록     최근 7일 Gemini 사용량과 Claude 작업자별 출력을 봅니다.")
+        print("  5  사용 기록     최근 7일 Gemini와 Claude·Codex 작업자별 사용량을 봅니다.")
         print("  0  종료\n")
         try:
             choice = input("선택 [1] > ").strip() or "1"
@@ -421,16 +525,16 @@ def main(argv=None):
     try:
         interactive = args.interactive or (args.level is None and args.task is None)
         if interactive:
-            print("AI Relay · Gemini + Claude Code")
+            print("AI Relay · Gemini + Claude Code · 선택 기능 Codex")
             if not args.preview:
-                print("입력 후 바로 실행합니다. Gemini와 선택한 Claude 계정에 공유 가능한 작업만 입력하세요.")
+                print("입력 후 바로 실행합니다. Gemini와 선택한 작업자에게 공유 가능한 작업만 입력하세요.")
             if args.thread == "resume":
                 print("기존 L4 Max 연구는 5, 기존 L4 XHigh 연구는 4를 선택하세요.")
             args.level = args.level or input(
                 f"연구 강도  1 간단 / 2 표준 / 3 심층 / 4 정밀(XHigh) / 5 최우선(Max) / auto 자동 [{DEFAULT_LEVEL}] > "
             ).strip() or str(DEFAULT_LEVEL)
             if args.accounts is None:
-                print("A Team / B Pro / dual은 양쪽에 공유 가능한 공개 자료와 가상 예제 전용")
+                print("A Team / B Pro / dual은 모든 작업자(활성화된 Codex 포함)에게 공유 가능한 공개·가상 자료 전용")
                 args.accounts = input("Claude 계정 dual / A / B [dual] > ").strip() or "dual"
         mode = "dual" if args.accounts is None else args.accounts.strip().casefold()
         if mode not in ("dual", "a", "b"):
@@ -460,7 +564,8 @@ def main(argv=None):
         raw_folder = os.path.expandvars((args.workspace or ".").strip().strip('"'))
         folder = Path(raw_folder).expanduser()
         if args.preview:
-            show_plan(plan, "독립 문제 전용 임시 폴더" if args.theory else folder.absolute())
+            show_plan(plan, "독립 문제 전용 임시 폴더" if args.theory else folder.absolute(),
+                      None if args.thread == "resume" else args.task)
             if args.protect:
                 print(f"보호 계획 · {len(args.protect)}개 파일을 실행 전후에 대조합니다.")
             print("미리보기 · 서비스 연결과 파일 검사를 생략했습니다.")
@@ -469,20 +574,20 @@ def main(argv=None):
         if local_status is not None:
             return local_status
         if args.theory:
-            show_plan(plan, "독립 문제 전용 임시 폴더")
+            show_plan(plan, "독립 문제 전용 임시 폴더", args.task)
             return launch(args.task.strip(), plan, None, theory=True)
         if args.thread:
             if __package__:
                 from . import thread_runner
             else:
                 import thread_runner
-            show_plan(plan, folder.absolute())
+            show_plan(plan, folder.absolute(), None if args.thread == "resume" else args.task)
             return thread_runner.run(args, plan, folder.absolute(), interactive, launch)
         folder = folder.resolve(strict=True)
         if not folder.is_dir():
             print("작업 폴더를 지정하세요.")
             return 2
-        show_plan(plan, folder)
+        show_plan(plan, folder, args.task)
         return launch(args.task.strip(), plan, folder, args.protect)
     except (EOFError, KeyboardInterrupt):
         print("\n중단했습니다.")

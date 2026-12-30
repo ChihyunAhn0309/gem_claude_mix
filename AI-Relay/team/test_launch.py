@@ -18,6 +18,7 @@ else:
 
 class LauncherTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(launch.routing, "enabled", return_value=False))
         self.folder = Path(__file__).resolve().parent
         self.local = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.local)))

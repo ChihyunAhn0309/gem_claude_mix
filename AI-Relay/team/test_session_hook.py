@@ -43,6 +43,7 @@ class SessionHookTests(unittest.TestCase):
     def setUp(self):
         self.temp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.temp)))
+        self.enterContext(patch.object(hook.routing,"enabled",return_value=False))
         os.environ.pop("AI_RELAY_BATCH", None)
         self.folder = self.temp / "AI-Relay" / "chat-levels"
 

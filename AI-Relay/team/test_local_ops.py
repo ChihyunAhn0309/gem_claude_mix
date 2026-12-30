@@ -20,6 +20,8 @@ class LocalChecks(unittest.TestCase):
     def setUp(self):
         self.plan = ops.team_plan(ops.DEFAULT_LEVEL)
         self.check = self.enterContext(patch.object(bridge, "account_check"))
+        self.codex = self.enterContext(patch.object(ops, "_codex_capabilities", return_value={
+            "status":"ready", "model":"gpt-6.3-astra", "efforts":["high","medium","private","max"]}))
         self.invoke = self.enterContext(patch.object(bridge, "invoke", side_effect=self.fake))
         self.enterContext(patch.object(bridge, "interactive_login", side_effect=AssertionError))
         self.enterContext(patch.object(bridge, "delegate", side_effect=AssertionError))
@@ -89,6 +91,26 @@ class LocalChecks(unittest.TestCase):
             self.assertIn("claude-opus-5-5", out)
             self.assertNotIn(str(Path.home()), out)
         self.check.assert_not_called()
+        self.invoke.assert_not_called()
+        self.codex.assert_not_called()
+
+    def test_codex_optional_only_for_dual_checks(self):
+        self.run_local("/local check", mode="B")
+        self.run_local("잔량 확인")
+        self.codex.assert_not_called()
+        for code, out in (self.run_local("연결 점검"), self.run_local(None, "--usage")):
+            self.assertEqual(code, 0)
+            self.assertIn("GPT-6.3 Astra 사용 가능 강도  medium, high, max", out)
+        self.assertEqual(self.codex.call_count, 2)
+
+    def test_unavailable_codex_does_not_break_claude(self):
+        self.codex.side_effect = [OSError("private"), ImportError("private"),
+                                  {"status":"private"}, {"status":"ready", "model":"private", "efforts":["max"]}]
+        for _ in range(4):
+            code, text = self.run_local("/local check")
+            self.assertEqual(code, 0)
+            self.assertIn("GPT-6.3 Astra 사용 가능 강도 미확인", text)
+            self.assertNotIn("max", text)
         self.invoke.assert_not_called()
 
     def test_check_no_prompt_or_usage(self):

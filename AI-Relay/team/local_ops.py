@@ -62,6 +62,30 @@ def _check(mode):
     return selected if ok else ()
 
 
+def _codex_capabilities():
+    if __package__:
+        from . import codex_peer
+    else:
+        import codex_peer
+    return codex_peer.capabilities()
+
+
+def _codex_status():
+    """The optional subscription must not break Claude-only checks or expose CLI text."""
+    try:
+        info = _codex_capabilities()
+        available = info.get("efforts")
+        if (info.get("status") == "ready" and info.get("model") == "gpt-6.3-astra"
+                and isinstance(available, (list, tuple))):
+            supported = [e for e in ("low", "medium", "high", "xhigh", "max") if e in available]
+            if supported:
+                print("Codex 선택 기능  ·  GPT-6.3 Astra 사용 가능 강도  " + ", ".join(supported))
+                return
+    except ERRORS + (ImportError,):
+        pass
+    print("Codex 선택 기능  ·  GPT-6.3 Astra 사용 가능 강도 미확인")
+
+
 def _output(command, folder, env, timeout):
     proc = bridge.invoke(command, folder, env, timeout)
     if proc.returncode or not proc.stdout:
@@ -163,8 +187,10 @@ def _run(op, plan):
             launch.show_plan(plan, "해당 없음")
             if op == "plan":
                 return 0
-        print("Claude 로그인 점검 · Gemini 로그인과 모델 접근 권한은 검사하지 않습니다.")
+        print("Claude 로그인 점검 · Gemini 로그인과 Claude 모델 접근 권한은 검사하지 않습니다.")
         selected = _check(plan["accounts"])
+        if op != "usage" and plan["accounts"] == "dual":
+            _codex_status()
         if op in ("full", "usage"):
             return 0 if _usage(selected) else 1
         return 0 if selected else 1
@@ -183,7 +209,7 @@ def route(task, plan):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="모델에 작업을 보내지 않고 배정과 Claude 로그인을 확인합니다.",
+    parser = argparse.ArgumentParser(description="모델 호출 없이 배정, Claude 로그인, dual의 Codex 지원 강도를 확인합니다.",
                                      allow_abbrev=False)
     parser.add_argument("--accounts", choices=("dual", "A", "B"), default="dual",
                         type=lambda s: "dual" if s.casefold() == "dual" else s.upper())

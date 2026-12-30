@@ -1,5 +1,29 @@
 # AI Relay 새 서버 시작 안내
 
+## Opus와 Astra 자동 배정
+
+Gemini는 총괄과 최종 검증을 계속 담당합니다. 요청 시작 시 Codex CLI에서 ChatGPT 로그인이 확인되면 주 연구원은 요청 주제와 같은 대화의 이전 배정을 바탕으로 결정합니다. 시스템 구현과 GPU 추론 최적화에는 Opus 5.6, 통계·수치 해석과 수학적 유도에는 GPT-6.3 Astra를 우선합니다. 조건이 겹치거나 주제가 분명하지 않으면 이전 선택을 참고하거나 Gemini가 현재 대화에서 결정합니다. 모델 선택을 위한 추가 호출은 없습니다.
+
+| 단계 | Gemini 실행기 | Opus 주 담당 | 이때 Astra 검산 | Astra 주 담당 | 독립 검토 B |
+|---|---|---|---|---|---|
+| /r1 | Low | Low | 생략 | Low | 생략 |
+| /r2 | Medium | Medium | 생략 | Medium | 필요시 Medium |
+| /r3 | High | High | 필요시 Medium | High | High |
+| /r4 | XHigh | XHigh | High | XHigh | XHigh |
+| /r5 | XHigh | Max | Max | Max | Max |
+
+Astra가 주 담당이면 Claude A는 호출하지 않습니다. L3 이상에서 B는 Opus 5.5로 별도의 반례나 독립 시험을 담당합니다. B는 다른 작업자의 답이나 보충 자료를 받지 않습니다. L1의 간단한 작업은 Gemini가 직접 처리할 수도 있습니다.
+
+### 새 서버에서 시작하기
+
+1. Windows PowerShell에서 `.\INSTALL-WINDOWS.cmd`, Linux Bash에서 `source ./install.sh`를 실행하세요. Antigravity와 Claude 계정 두 개를 연결합니다. Codex CLI가 없거나 ChatGPT로 로그인하지 않은 경우에는 기존 Gemini와 두 Claude 계정 구성이 그대로 작동합니다.
+2. GPT를 포함하려면 [Codex CLI](https://developers.openai.com/codex/cli/)를 설치한 뒤 해당 서버의 같은 사용자로 `codex login`을 실행하고 ChatGPT 계정을 선택하세요. 브라우저에서 ChatGPT에 로그인하는 것만으로는 적용되지 않습니다. 필요한 경우 Antigravity를 다시 열어 CLI 경로를 반영하세요. 설치 후에는 별도 설정 없이 다음 요청부터 인식하고, `codex logout` 후에는 기존 구성으로 돌아갑니다.
+3. 설치 시점에 Codex 로그인까지 요청하려면 이미 Codex CLI를 설치한 뒤 같은 설치 명령에 `--with-codex`를 붙입니다. 이 옵션을 명시하면 연결이 확인되어야 설치 검사가 완료됩니다. `py -3 -I -B setup.py --check --with-codex`는 연결 검사만 합니다. Linux에서는 `py -3`을 `python3`로 바꿉니다.
+4. 이 버전은 Codex CLI 0.180.0의 로컬 App Server에서 시험했습니다. ChatGPT Plus와 Pro 계열의 구독 인증 및 모델 지원을 확인하며 OpenAI API 키로 대체하지 않습니다. 계정이 연결된 뒤의 한도·권한·모델 오류는 자동 재전송 사유가 아닙니다.
+5. 다른 작업에서는 Codex 로그인을 유지하되 이 기능을 끄려면 사용자 홈에 `.gemini/config/ai-relay-astra.off`라는 빈 파일을 두세요. 파일 이름을 바꾸면 다음 요청부터 자동 감지를 재개합니다.
+
+[단계별 명령 사용 예](ANTIGRAVITY.md#사용-예)를 참고하세요.
+
 GitHub 또는 새 설치 묶음을 내려받았다면 상위 폴더에서 Windows는 INSTALL-WINDOWS.cmd, Linux·SSH는 bash install.sh를 실행한다. 공식 CLI가 없으면 설치한 후 로그인 화면을 순서대로 연다. 수동 로그인은 claude auth login, claude-2 auth login, agy login으로 진행한다. 아래 ZIP 내부 설치 안내는 수동 등록용이다.
 
 이 파일은 서버용 ZIP의 시작 안내다. 개인 계정으로 쓸 수 있는 신뢰하는 전용 사용자 환경에서 진행한다. 이 ZIP은 CLI와 로그인 정보를 포함하지 않는다. 연구 자료와 프로그램은 분리해서 보관한다.

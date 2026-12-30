@@ -51,6 +51,52 @@ class UsageLog(unittest.TestCase):
         self.assertNotIn("chatone",text)
         self.assertIn("critic",log.summary(days=0,now=current))
 
+    def test_codex_main_and_helper_have_separate_readouts(self):
+        log.bridge.LEDGER.mkdir(parents=True)
+        now=dt.datetime.now(log.UTC)
+        def save(batch,workers,primary):
+            log.bridge.ledger_file(batch).write_text(json.dumps({
+                "batch":batch,"started":now.isoformat(),"primary":primary,"workers":workers}),encoding="utf8")
+        b=dict(account="B",role="critic",requested_effort="high",status="ok",tokens={"output":31})
+        a=dict(b,account="A",role="analyst",tokens={"output":45})
+        g=dict(account="GPT",role="analyst",requested_effort="high",status="ok",
+               requested_model="gpt-6.3-astra",answer="private",
+               tokens={"model":"gpt-6.3-astra","input":471,"output":1234,"cache_read":97})
+        peer=dict(g,role="peer",requested_effort="medium",tokens=dict(g["tokens"],output=92))
+        save("first",[a,b,peer],"opus")
+        save("second",[b,g],"astra")
+        save("third",[dict(g,tokens=None,status="limit"),b],"astra")
+        text=log.summary(now=now)
+        claude,gpt=text.split("Codex · GPT-6.3 Astra")
+        self.assertIn("합계 93",claude)
+        self.assertIn("합계 45",claude)
+        self.assertNotIn("1,234",claude)
+        self.assertIn("주 연구 · analyst · high · 정상 1/2건",gpt)
+        self.assertIn("보조 검산 · peer · medium · 정상 1/1건",gpt)
+        self.assertIn("입력(캐시 제외)  관측 1/2건 · 합계 471",gpt)
+        self.assertIn("캐시 읽기  관측 1/2건 · 합계 97",gpt)
+        self.assertIn("출력 토큰  관측 1/2건 · 합계 1,234",gpt)
+        self.assertIn("출력 토큰  관측 1/1건 · 합계 92",gpt)
+        self.assertNotIn("private",text)
+        self.assertNotIn("배치 1건 제외",text)
+
+    def test_bad_codex_labels_and_counters_not_displayed(self):
+        log.bridge.LEDGER.mkdir(parents=True)
+        now=dt.datetime.now(log.UTC)
+        g=dict(account="GPT",role="peer",requested_effort="medium",status="ok",
+               requested_model="gpt-6.3-astra",tokens={"model":"gpt-6.3-astra","output":65432})
+        for i,workers in enumerate((
+                [g,g],[dict(g,role="private")],[dict(g,requested_effort="private")],
+                [dict(g,requested_model="private")],[dict(g,tokens=dict(g["tokens"],input=-1))],
+                [dict(g,tokens=dict(g["tokens"],model="private"))])):
+            batch=f"bad{i}"
+            log.bridge.ledger_file(batch).write_text(json.dumps({
+                "batch":batch,"started":now.isoformat(),"workers":workers}),encoding="utf8")
+        text=log.summary(now=now)
+        self.assertIn("배치 6건 제외",text)
+        self.assertNotIn("private",text)
+        self.assertNotIn("65,432",text)
+
     def test_live_shape_resumed_process_is_cumulative(self):
         start = dict(total_tokens=37486,input_tokens=30081,output_tokens=7405,
                      thinking_tokens=7073,cache_read_tokens=24344)

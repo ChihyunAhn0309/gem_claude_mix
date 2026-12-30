@@ -15,10 +15,12 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
+    from . import routing
     from .levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
 else:
     # MCP uses python -I. Import the adjacent trusted module, never the project CWD.
     sys.path.insert(0,str(ROOT))
+    import routing
     from levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
 def _installed(candidates):
     return next((p for p in candidates if p.is_file()),candidates[0])
@@ -43,7 +45,7 @@ SECRET = re.compile(
     r"""|(?:api[_-]?key|password|access[_-]?token|authorization|client_secret)["']?\s*[:=]\s*["']?\S{6,}""", re.I)
 TOOL = {
     "name":"delegate",
-    "description":"Only for explicit team requests. check = login metadata, preview = local plan, run = one Claude batch. Specify accounts. dual is public/synthetic only, A handles analyst/builder/optimizer, B handles critic/tester with a standalone task of <=900 chars and NO context. dual L3-5 needs both. A or B alone allows one job. Unverified proposals only. No secrets or retries.",
+    "description":"Only for explicit team requests. check = login metadata, preview = local plan, run = one batch. dual public/synthetic only. Primary analyst/builder/optimizer, B critic/tester standalone <=900 chars NO context. dual L3-5 needs both. A or B alone allows one job. No secrets or retries. Unverified proposals only.",
     "inputSchema":{"type":"object","additionalProperties":False,"required":["action"],"properties":{
         "action":{"type":"string","enum":["check","preview","run"]},
         "accounts":{"type":"string","enum":["dual","A","B"],"description":"Fixed for the request. A Team, B personal, dual public or synthetic only."},
@@ -54,6 +56,8 @@ TOOL = {
         "claude_effort":{"type":"string","enum":["low","medium","high","xhigh","max"]},
         "panel":{"type":"boolean","description":"Extra Gemini reviewer only in dual L4 or L5 when requested, requires peer_task for run."},
         "peer_task":{"type":"string","maxLength":900,"description":"One independent public/synthetic question for the second Gemini in panel mode, separate from jobs."},
+        "primary":{"type":"string","enum":["opus","astra"],"description":"Enabled Astra routing only, dual mixed non-panel. Astra replaces A, B stays an independent critic. Set from trusted user or hook only."},
+        "astra_task":{"type":"string","maxLength":900,"description":"Only with primary opus. Distinct standalone public/synthetic GPT replication, optional L3, required L4/5. No answers, paths or context."},
         "batch":{"type":"string","description":"Required for run. Unique 3-64 ASCII letters, digits, - or _."},
         "jobs":{"type":"array","minItems":1,"maxItems":2,"items":{
             "type":"object","additionalProperties":False,"required":["role","task"],
@@ -197,7 +201,7 @@ PRIVATE_DETAIL=re.compile(
 )
 
 def validate(args):
-    if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task"}-OPTIONS or
+    if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task","primary","astra_task"}-OPTIONS or
         args.get("action")!="run" or "batch" not in args or "jobs" not in args):
         raise ValueError("expected action run, accounts, batch, jobs and optional level")
     plan=profile(args)
@@ -230,6 +234,34 @@ def validate(args):
         total+=len(task)+len(ctx)
     if len({plan["roles"][r]["account"] for r in roles})!=len(jobs):
         raise ValueError("choose one primary role and one independent review role")
+    fixed=os.environ.get("AI_RELAY_PRIMARY")
+    if os.environ.get("AI_RELAY_BATCH") and not fixed and ("primary" in args or "astra_task" in args):
+        raise ValueError("Codex not enabled for this batch")
+    if fixed is not None and fixed not in ("opus","astra","auto"):
+        raise ValueError("unknown primary lock")
+    if fixed in ("opus","astra") and args.get("primary",fixed)!=fixed:
+        raise ValueError("primary conflicts with session")
+    if "primary" in args or "astra_task" in args or fixed:
+        default="opus" if fixed=="auto" else fixed
+        primary=args.get("primary",default)
+        if primary not in ("opus","astra") or not routing.eligible(plan):
+            raise ValueError("automatic research requires enabled dual mixed mode without a panel")
+        if not any(plan["roles"][r]["account"]=="A" for r in roles):
+            raise ValueError("automatic assignment needs one primary job")
+        if "astra_task" in args:
+            task=args["astra_task"]
+            if (primary!="opus" or plan["level"]<3 or not isinstance(task,str) or not task.strip()
+                    or len(task)>900 or SECRET.search(task) or PRIVATE_DETAIL.search(task)
+                    or any(" ".join(task.split()).casefold()==" ".join(j["task"].split()).casefold() for j in jobs)):
+                raise ValueError("expected distinct public astra_task in Opus L3-5 only")
+            total+=len(task)
+        elif primary=="opus" and plan["level"]>=4:
+            raise ValueError("missing independent astra_task")
+        plan["primary"]=primary
+        if primary=="astra":
+            for spec in plan["roles"].values():
+                if spec["account"]=="B":
+                    spec["model"]="claude-opus-5-5"
     if {"builder","optimizer"} <= roles:
         raise ValueError("choose one implementation role")
     if plan["panel"]:
@@ -266,7 +298,7 @@ def worker_command(role,level,plan=None):
             "--model",selection["model"],"--effort",selection["effort"],"--max-turns","1","--tools","",
             "--permission-mode","dontAsk","--permission-prompts","none","--restricted",
             "--strict-mcp-config","--disallowedTools","mcp__*","--no-session-persistence","--disable-slash-commands",
-            "--no-chrome"]
+            "--no-chrome"] + (["--settings",'{"switchModelsOnFlag":false}'] if plan and plan.get("primary") else [])
 
 def parse_events(raw):
     # Do not persist intermediate tokens, evidence or CLI error bodies.
@@ -377,7 +409,9 @@ def worker(job,level=DEFAULT_LEVEL,accounts="dual",plan=None):
         if data.get("stop_reason")=="max_tokens":
             result["output_notice"]="truncated"
         answer=data.get("result")
-        if (proc.returncode==0 and data.get("subtype")=="success" and data.get("is_error") is False
+        if data.get("stop_reason")=="refusal":
+            result.update(status="incomplete_or_refused",stop_reason="refusal")
+        elif (proc.returncode==0 and data.get("subtype")=="success" and data.get("is_error") is False
             and isinstance(answer,str) and answer.strip()):
             result["status"]=inspect_response(init,data,tool_seen,selection["model"])
             if result["status"]=="ok":
@@ -409,6 +443,69 @@ def ledger_file(batch):
         raise ValueError("invalid batch")
     return LEDGER / ("batch-"+batch.lower()+".json")
 
+def astra_adapter():
+    if __package__:
+        from . import codex_peer
+    else:
+        import codex_peer
+    return codex_peer
+
+def astra_worker(job,plan):
+    """No access to other jobs or evidence. Never infer the model from the text."""
+    effort=plan["astra"]["effort"]
+    job={k:job[k] for k in ("role","task","context") if k in job}
+    result={"account":"GPT","role":job["role"],"requested_effort":effort,
+            "requested_model":routing.MODEL,"verification":"not_verified",
+            "tools_allowed":False,"input_chars":len(job["task"])+len(job.get("context","")),
+            "context_chars":len(job.get("context","")),"tokens":None,"status":"codex_failed"}
+    try:
+        data=astra_adapter().run(job,effort,plan["timeout"])
+        state=data.get("status")
+        if state!="ok":
+            if isinstance(state,str) and re.fullmatch(r"[a-z_]{2,48}",state):
+                result["status"]=state
+            return result
+        counts=data.get("tokens")
+        text=data.get("answer")
+        if (not isinstance(counts,dict) or counts.get("model")!=routing.MODEL
+                or data.get("requested_model")!=routing.MODEL or data.get("requested_effort")!=effort):
+            result["status"]="model_unconfirmed"
+        elif not usage_total(counts):
+            result["status"]="usage_unconfirmed"
+        elif (not isinstance(text,str) or not text.strip() or len(text)>24000 or
+              SECRET.search(text) or PRIVATE_DETAIL.search(text) or UNTRUSTED.search(text)):
+            result["status"]="quarantined"
+        else:
+            result.update(status="ok",answer=text,tokens={k:counts[k] for k in
+                          ("model","input","output","cache_read","cache_write")})
+    except (OSError,ValueError,TypeError,AttributeError,KeyError,subprocess.SubprocessError):
+        pass
+    return result
+
+def plan_assignment(args,plan):
+    primary=plan.get("primary")
+    jobs=list(args["jobs"])
+    if primary=="astra" or "astra_task" in args:
+        if primary=="opus":
+            jobs.append({"role":"peer","task":args["astra_task"]})
+        for j in jobs:
+            if is_gpt(j,plan) and UNTRUSTED.search(j["task"]+"\n"+j.get("context","")):
+                raise ValueError("untrusted instructions in public assignment")
+        caps=astra_adapter().capabilities()
+        if caps.get("status")!="ready" or caps.get("model")!=routing.MODEL:
+            return jobs,"codex_not_ready"
+        target=routing.target(plan["level"],primary)
+        chosen=routing.choose(plan["level"],primary,caps.get("efforts"))
+        if not chosen:
+            return jobs,"effort_unavailable"
+        plan["astra"]={"mode":"primary" if primary=="astra" else "peer",
+                      "target":target,"effort":chosen,"limited":chosen!=target}
+    return jobs,None
+
+def is_gpt(job,plan):
+    role=job["role"]
+    return role=="peer" or (plan.get("primary")=="astra" and plan["roles"][role]["account"]=="A")
+
 def delegate(args):
     if isinstance(args,dict) and set(args)-OPTIONS=={"action"} and args.get("action") in ("check","preview"):
         plan=profile(args)
@@ -420,7 +517,11 @@ def delegate(args):
     file=ledger_file(batch)
     if file.exists():
         return {"status":"duplicate_batch_no_retry","batch":batch,"worker_calls":0}
-    auth=account_check(plan["accounts"])
+    jobs,problem=plan_assignment(args,plan)
+    if problem:
+        return {"status":problem,"batch":batch,"primary":plan["primary"],"worker_calls":0}
+    auth=({"status":"ready"} if all(is_gpt(j,plan) for j in jobs) else
+          account_check("B" if plan.get("primary")=="astra" else plan["accounts"]))
     if auth["status"]!="ready":
         return {**auth,"batch":batch,"accounts":plan["accounts"],"level":plan["level"],"worker_calls":0}
     if plan["panel"]:
@@ -433,14 +534,21 @@ def delegate(args):
           "level":plan["level"],"accounts":plan["accounts"],"verification":"not_verified",
           "lead":plan["lead"],"opus":plan["opus"],"panel":plan["panel"],
           "status":"started","roles":[j["role"] for j in jobs]}
+    for k in ("primary","astra"):
+        if k in plan:
+            meta[k]=plan[k]
     try:
         with file.open("x",encoding="utf8") as out:
             json.dump(meta,out)
     except FileExistsError:
         return {"status":"duplicate_batch_no_retry","batch":batch,"worker_calls":0}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3 if plan["panel"] else 2) as executor:
+    def dispatch(job):
+        if is_gpt(job,plan):
+            return astra_worker(job,plan)
+        return worker(job,plan["level"],plan["accounts"],plan)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)+int(plan["panel"])) as executor:
         extra=executor.submit(run_peer,args["peer_task"],plan["peer"]) if plan["panel"] else None
-        results=list(executor.map(lambda job:worker(job,plan["level"],plan["accounts"],plan),jobs))
+        results=list(executor.map(dispatch,jobs))
         if extra:
             try:
                 peer=extra.result()
@@ -455,7 +563,8 @@ def delegate(args):
     rows=[]
     for r in results:
         row={k:v for k,v in r.items() if k!="answer"}
-        row["max_output"]=worker_max_output(plan,r["role"])
+        if r["account"]!="GPT":
+            row["max_output"]=worker_max_output(plan,r["role"])
         row["answer_chars"]=len(r.get("answer",""))
         rows.append(row)
     meta.update(status=state,worker_calls=len(jobs),workers=rows)
@@ -503,7 +612,7 @@ def handle(request):
         if version not in {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}:
             version="2025-06-18"
         value={"protocolVersion":version,"capabilities":{"tools":{}},
-               "serverInfo":{"name":"claude-relay","version":"5.0.0"}}
+               "serverInfo":{"name":"claude-relay","version":"6.0.0"}}
     elif method=="ping":
         value={}
     elif method=="tools/list":

@@ -8,9 +8,11 @@ import stat
 import sys
 
 if __package__:
+    from . import routing
     from .levels import PROFILES
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import routing
     from levels import PROFILES
 
 
@@ -111,6 +113,31 @@ def _indicator(payload, folder, level):
         except (OSError,ValueError):
             pass
 
+def _owner_path(conversation_id,create,folder=None):
+    key=_key({"conversationId":conversation_id})
+    if not key:
+        return None
+    return _path((folder or _local_dir()).parent/"chat-primaries",key,create)
+
+def previous_primary(conversation_id,folder=None):
+    try:
+        value=_read(_owner_path(conversation_id,False,folder))
+        return {1:"opus",2:"astra"}.get(value)
+    except (ValueError,OSError):
+        return None
+
+def remember_primary(conversation_id,primary,folder=None):
+    try:
+        if primary not in ("opus","astra"):
+            return False
+        path=_owner_path(conversation_id,True,folder)
+        if not path:
+            return False
+        _save(path,1 if primary=="opus" else 2)
+        return True
+    except (ValueError,OSError):
+        return False
+
 
 def _message(text):
     return {"injectSteps":[{"systemMessage":{"systemMessage":text}}]}
@@ -141,7 +168,7 @@ def _unique(pairs):
     return obj
 
 
-def _route(target, level):
+def _route(target, level, conversation_id=None, text="", folder=None):
     """Change only routing for this one MCP tool. Nested objects are replaced whole."""
     field, original = target
     encoded = field == "Arguments" and isinstance(original,str)
@@ -154,6 +181,18 @@ def _route(target, level):
         return _deny("The panel needs /r4 or /r5. No automatic escalation.")
     effort = PROFILES[level][5]
     changes = {"level":level,"claude_effort":effort}
+    if (conversation_id and args.get("action")=="run" and args.get("accounts")=="dual"
+            and args.get("opus","mixed")=="mixed" and not args.get("panel") and routing.enabled()):
+        preference=routing.recommend(text,previous_primary(conversation_id,folder))
+        owner=preference or args.get("primary","opus")
+        if owner not in ("astra","opus"):
+            return _deny("Invalid research primary.")
+        if (owner=="astra" or level<3) and "astra_task" in args:
+            return _deny("Unexpected independent task for this assignment.")
+        if owner=="opus" and level>=4 and not args.get("astra_task"):
+            return _deny("Missing independent Astra assignment. No duplicate batch.")
+        changes["primary"]=owner
+        remember_primary(conversation_id,owner,folder)
     if type(args.get("level")) is int and all(args.get(k)==v for k,v in changes.items()):
         return {}
     if field == "direct":
@@ -196,6 +235,9 @@ def handle(payload, folder=None):
             if path is not None and _checked(path,False):
                 path.unlink()
                 _indicator(payload,folder,0)
+            owner=_owner_path(payload["conversationId"],False,folder)
+            if owner is not None and _checked(owner,False):
+                owner.unlink()
             return _message(OFF)
         level = int(choice) if choice else _read(path)
         if level is None:
@@ -204,7 +246,7 @@ def handle(payload, folder=None):
         if target:
             if only:
                 return _deny("Settings only. No delegation on a level-only message.")
-            return _route(target,level)
+            return _route(target,level,payload["conversationId"],text,folder)
         if choice:
             try:
                 changed = _read(path)!=level
@@ -217,10 +259,14 @@ def handle(payload, folder=None):
         if only:
             return _message(f"AI Relay /r{level} selected for this chat. Reply only {badge}. No tools or delegation.")
         # Keep the reminder short and omit it on subsequent model calls in a turn.
+        mode=" Codex inactive. Omit primary and astra_task; use Claude only."
+        if routing.enabled():
+            pref=routing.recommend(text,previous_primary(payload["conversationId"],folder))
+            mode=" "+routing.policy_prompt(level,pref)
         return _message(
             f"Relay /r{level} level={level} claude_effort={PROFILES[level][5]}. "
             f"Start prose with {badge}. Omit for exact formats. Keep protocol, "
-            "account limits and checks. Dual public/synthetic only.")
+            "account limits and checks. Dual public/synthetic only."+mode)
     except (OSError,ValueError,TypeError,RecursionError):
         if target:
             return _deny(BAD_STATE)
