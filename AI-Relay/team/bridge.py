@@ -201,6 +201,23 @@ PRIVATE_DETAIL=re.compile(
     r"|[\w.-]+[\\/][\w.-]+\.(?:py|csv|txt|xlsx|pdf|sv|vhd|json|ipynb|md)\b"
 )
 
+_MATH_ENV = re.compile(
+    r"\\begin\{(aligned|align\*?|array|cases|[bpv]?matrix|gathered|split)\}"
+    r"(.{1,4096}?)\\end\{\1\}",re.DOTALL)
+_MATH_BREAK = re.compile(r"(?<!\\)\\\\(?=[ \t]*(?:\r?\n|[&=+\-]|[0-9]+(?:\.[0-9]+)?[ \t]*&))")
+
+
+def private_answer(text):
+    """Only known TeX row separators in completed math are excluded from local path checks.
+
+    The original text is preserved. Keep request-side validation strict, and
+    continue checking all other content for paths and identifiers.
+    """
+    if "\\\\" in text:
+        text=_MATH_ENV.sub(lambda m:_MATH_BREAK.sub("\n",m.group()),text)
+    return bool(PRIVATE_DETAIL.search(text))
+
+
 def validate(args):
     if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task","primary","astra_task","turn_tag"}-OPTIONS or
         args.get("action")!="run" or "batch" not in args or "jobs" not in args):
@@ -479,9 +496,21 @@ def astra_worker(job,plan):
             result["status"]="usage_unconfirmed"
         else:
             result["tokens"]={k:counts[k] for k in ("model","input","output","cache_read","cache_write")}
-            if (state=="quarantined" or not isinstance(text,str) or not text.strip() or len(text)>24000 or
-                    SECRET.search(text) or PRIVATE_DETAIL.search(text) or UNTRUSTED.search(text)):
-                result["status"]="quarantined"
+            if state=="quarantined":
+                reason=data.get("quarantine_reason")
+                category=reason if reason in ("oversize","safety_filter") else "adapter_filter"
+            elif not isinstance(text,str) or not text.strip():
+                category="missing_answer"
+            elif len(text)>24000:
+                category="oversize"
+            elif SECRET.search(text) or private_answer(text):
+                category="double_slash_filter" if chr(92)*2 in text else "privacy_filter"
+            elif UNTRUSTED.search(text):
+                category="instruction_filter"
+            else:
+                category=None
+            if category:
+                result.update(status="quarantined",quarantine_reason=category)
             else:
                 result.update(status="ok",answer=text)
     except (OSError,ValueError,TypeError,AttributeError,KeyError,subprocess.SubprocessError):
@@ -500,6 +529,10 @@ def plan_assignment(args,plan):
         caps=astra_adapter().capabilities()
         if caps.get("status")!="ready" or caps.get("model")!=routing.MODEL:
             return jobs,"codex_not_ready"
+        quota=caps.get("quota")
+        if isinstance(quota,dict) and quota.get("plan")=="plus" and quota.get("blocked") is True:
+            # Do not consume purchased overages or reroute a blocked assignment.
+            return jobs,"plus_exhausted"
         target=routing.target(plan["level"],primary)
         chosen=routing.choose(plan["level"],primary,caps.get("efforts"))
         plan["astra"]={"mode":"primary" if primary=="astra" else "peer",

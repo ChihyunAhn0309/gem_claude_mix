@@ -41,16 +41,32 @@ def enabled():
 def eligible(plan):
     return (plan["accounts"]=="dual" and plan["opus"]=="mixed" and not plan["panel"] and enabled())
 
-def recommend(task, previous=None):
+# Closed statistical checks with fixed inputs use the existing A+B path.
+# Retain the original treatment for the reproducible paired comparison.
+STANDARD_TEST = re.compile(
+    r"(?i)신뢰\s*구간|가설\s*검정|유의\s*수준|다중\s*(?:검정|비교)|표본\s*분산|"
+    r"confidence interval|hypothesis test|p[- ]?value|multiple testing|\b(?:mcnemar|holm|bonferroni|t[- ]?test)\b")
+METHOD = re.compile(r"(?i)유도|증명|새로운 방법|방법론|이론적|설계|모델링|몬테\s*카를로|시뮬레이션|보장률|수치\s*(?:적분|해석)|"
+                    r"monte[ -]?carlo|simulation|coverage (?:study|probability)|numerical (?:integration|analysis)|\b(?:derive|derivation|proof|methodology|design)\b")
+OWNER = re.compile(r"(?i)^(astra|opus|아스트라|오푸스)\s*(?:주\s*(?:담당|연구원)|primary)(?:으로)?(?=\s|$|[.:,])")
+
+
+def recommend(task, previous=None, *, study=False):
     """None leaves the choice to the current Gemini turn, without an extra prompt."""
     text=re.sub(r"^/r[1-5](?=\s|$)","",task.strip()).strip()
+    selected=OWNER.match(text)
+    if selected and not study:
+        return "astra" if selected[1].casefold() in ("astra","아스트라") else "opus"
     if previous and CONTINUE.search(text) and not FRESH.search(text):
         return previous
     if FRESH.search(text):
         previous=None
+    if (not study and STANDARD_TEST.search(text) and re.search(r"\d",text)
+            and not METHOD.search(text)):
+        return "opus"
     # "Statistical inference" alone is a statistics question, not an inference server.
     systems=bool(SYSTEMS.search(re.sub(r"(?i)statistical inference", "", text)))
-    science=bool(SCIENCE.search(text))
+    science=bool(SCIENCE.search(text) or (not study and STANDARD_TEST.search(text) and METHOD.search(text)))
     if systems!=science:
         return "opus" if systems else "astra"
     return None if systems and science else previous

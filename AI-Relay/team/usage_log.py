@@ -29,7 +29,7 @@ SOURCES = {"launcher": "실행기", "app": "앱", "test": "시험", "unknown": "
 WORKER_COUNTERS = ("input", "output", "cache_read", "cache_write")
 READ_ERRORS = (OSError, KeyError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
 STATUSES = {"ok": "정상", "failed": "실패", "partial": "부분 실패", "started": "종료 미확인",
-            "effort_unavailable": "사전 중단", "codex_not_ready": "사전 중단"}
+            "effort_unavailable": "사전 중단", "codex_not_ready": "사전 중단", "plus_exhausted": "사전 중단"}
 
 
 def _root():
@@ -204,7 +204,7 @@ def _workers(data):
     """Validate before grouping. A model, role or status from disk is never free-form output."""
     workers = data.get("workers")
     if workers == [] and _number(data.get("worker_calls")) == 0 and data.get("status") in (
-            "effort_unavailable", "codex_not_ready"):
+            "effort_unavailable", "codex_not_ready", "plus_exhausted"):
         return []
     if workers is None and data.get("status") == "started":
         return []
@@ -245,6 +245,8 @@ def _workers(data):
 def _assignment(data, workers):
     """Use dispatched jobs, including unsuccessful ones, instead of Claude plan labels."""
     if not workers:
+        if data.get("status") == "plus_exhausted":
+            return "ChatGPT Plus 잔량 소진 · 작업자 호출 없음"
         if data.get("status") == "codex_not_ready":
             return "Codex 준비 실패 · 작업자 호출 없음"
         if data.get("status") == "effort_unavailable":

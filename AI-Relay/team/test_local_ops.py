@@ -19,6 +19,7 @@ else:
 class LocalChecks(unittest.TestCase):
     def setUp(self):
         self.plan = ops.team_plan(ops.DEFAULT_LEVEL)
+        self.enterContext(patch.object(bridge.routing, "enabled", return_value=False))
         self.check = self.enterContext(patch.object(bridge, "account_check"))
         self.codex = self.enterContext(patch.object(ops, "_codex_capabilities", return_value={
             "status":"ready", "model":"gpt-6.3-astra", "efforts":["high","medium","private","max"]}))
@@ -96,12 +97,49 @@ class LocalChecks(unittest.TestCase):
 
     def test_codex_optional_only_for_dual_checks(self):
         self.run_local("/local check", mode="B")
-        self.run_local("잔량 확인")
+        self.run_local("잔량 확인", mode="A")
         self.codex.assert_not_called()
-        for code, out in (self.run_local("연결 점검"), self.run_local(None, "--usage")):
+        for code, out in (self.run_local("연결 점검"), self.run_local(None, "--usage"), self.run_local("잔량 확인")):
             self.assertEqual(code, 0)
             self.assertIn("GPT-6.3 Astra 사용 가능 강도  medium, high, max", out)
-        self.assertEqual(self.codex.call_count, 2)
+        self.assertEqual(self.codex.call_count, 3)
+
+    def test_codex_quota_both_entrypoints_use_one_probe_and_local_time(self):
+        quota = dict(plan="plus", blocked=True, private="private", windows=[
+            dict(minutes=10080, used=47, reset=None), dict(minutes=300, used=100, reset=1800000000)])
+        self.codex.return_value.update(quota=quota)
+        at = ops.datetime.fromtimestamp(1800000000).strftime("%m-%d %H:%M")
+        for task, args in ((None, ["--usage"]), ("/local usage", []), ("사용량 확인", [])):
+            self.codex.reset_mock()
+            code, text = self.run_local(task, *args)
+            self.assertEqual(code, 0)
+            self.codex.assert_called_once_with()
+            self.assertIn("Codex (ChatGPT Plus)  ·  5시간 잔여 약 0.00%  ·  갱신 " + at, text)
+            self.assertIn("Codex (ChatGPT Plus)  ·  주간 잔여 약 53.00%  ·  갱신 시각 미제공", text)
+            self.assertNotIn("1800000000", text)
+        quota.update(plan="pro", blocked=False, windows=quota["windows"][:1])
+        code, text = self.run_local("/local usage")
+        self.assertEqual(code, 0)
+        self.assertIn("Codex (ChatGPT Pro 계열)  ·  5시간 미제공", text)
+        self.assertIn("Codex (ChatGPT Pro 계열)  ·  주간 잔여 약 53.00%", text)
+        self.assertNotIn("ChatGPT Plus", text)
+        self.assertNotIn("잔여", self.run_local("/local check")[1])
+
+    def test_bad_codex_quota_never_blocks_other_usage(self):
+        window = dict(minutes=300, used=22, reset=1800000000)
+        quota = dict(plan="plus", windows=[window], blocked=False)
+        for raw in (None, {}, dict(quota, plan="private"), dict(quota, windows=[window,window]),
+                    dict(quota, windows=[dict(window, used=True)]), dict(quota, windows=[dict(window, reset="private")]),
+                    dict(quota, windows=[dict(window, used=150)]), dict(quota, windows=[dict(window, minutes=660)])):
+            self.codex.return_value.update(quota=raw)
+            code, text = self.run_local("/local usage")
+            self.assertEqual(code, 0)
+            self.assertIn("Codex  ·  잔량 미확인", text)
+            self.assertIn("GPT-6.3 Astra 사용 가능 강도  medium, high, max", text)
+            self.assertIn("Gemini  ·  5시간 잔여", text)
+            self.assertNotIn("78.00%", text)
+        self.codex.return_value.update(quota=dict(quota, windows=[dict(window, used=99.999)]))
+        self.assertIn("5시간 잔여 0.01% 미만", self.run_local("잔량 확인")[1])
 
     def test_unavailable_codex_does_not_break_claude(self):
         self.codex.side_effect = [OSError("private"), ImportError("private"),
@@ -201,7 +239,7 @@ class LocalChecks(unittest.TestCase):
             self.limits[0]["percent"] = bad
             code, text = self.run_local("사용량 확인")
             self.assertEqual(code, 1)
-            self.assertEqual(text.count("잔량 미확인"), 3)
+            self.assertEqual(text.count("잔량 미확인"), 4)
             self.assertNotIn("%", text)
 
     def test_no_fallback_or_diagnostics_on_failure(self):

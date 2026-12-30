@@ -197,7 +197,7 @@ def run_gemini(task, plan, folder, batch, settings, protected=(), *, thread=None
     route = None
     if plan.get("study_arm")!="A" and routing.eligible(plan):
         prior = session_hook.previous_primary(previous) if previous else None
-        choice = routing.recommend(task, prior)
+        choice = routing.recommend(task, prior, study=plan.get("study_arm")=="B")
         route = choice or "auto"
         if choice:
             fields["primary"] = choice
@@ -335,7 +335,7 @@ def report_workers(batch, level, accounts="dual",plan=None, *, observation=None)
         return False
     if plan.get("study_arm") and observation is not None:
         observation["receipt"]=record
-    if record.get("status") in ("effort_unavailable","codex_not_ready") and record.get("worker_calls")==0:
+    if record.get("status") in ("effort_unavailable","codex_not_ready","plus_exhausted") and record.get("worker_calls")==0:
         primary=record.get("primary")
         requested=(observation or {}).get("route_requested")
         if (primary not in ("astra","opus") or requested not in ("auto",primary)
@@ -343,7 +343,9 @@ def report_workers(batch, level, accounts="dual",plan=None, *, observation=None)
             print("분업 미검증 · 중단된 배정의 경로를 확인할 수 없습니다.")
             return False
         target = routing.target(level,primary)
-        if record["status"]=="effort_unavailable" and target:
+        if record["status"]=="plus_exhausted":
+            print("ChatGPT Plus 포함 사용량 소진 · 작업자 호출 전 중지했습니다. CHECK-LOCAL.cmd에서 갱신 시각을 확인하세요.")
+        elif record["status"]=="effort_unavailable" and target:
             print(f"Astra 목표 {target} 미지원 · 자동 하향 없이 작업자 호출 전 중지했습니다.")
         else:
             print("Codex 모델 또는 구독을 확인할 수 없어 작업자 호출 전에 중지했습니다.")
@@ -410,6 +412,10 @@ def report_workers(batch, level, accounts="dual",plan=None, *, observation=None)
                     and type(worker.get("max_output")) is int and type(worker.get("answer_chars")) is int):
                 print(f"    출력 {counts['output']:,}토큰  ·  요청 상한 {worker['max_output']:,}"
                       f"  ·  전달 본문 {worker['answer_chars']:,}자")
+            if worker.get("status")=="quarantined":
+                reason=worker.get("quarantine_reason")
+                if reason in ("oversize","safety_filter","privacy_filter","double_slash_filter","instruction_filter","adapter_filter","missing_answer"):
+                    print(f"    응답 격리 · 원문 미저장 · {reason}")
             if worker.get("output_notice")=="reported_above_request_limit":
                 print("    보고된 출력량이 요청 상한을 넘었습니다. 정상 종료한 답변을 유지했습니다.")
             elif worker.get("output_notice")=="truncated":

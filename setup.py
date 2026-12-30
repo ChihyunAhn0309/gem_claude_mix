@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from command_paths import install_commands, _wrapper
 
 # The portable four-file release used a ZIP. GitHub exposes its individual sources.
-DIGEST = "1d196d766e3584a88f819cbeea2d994720aadf4bc87e4d698702d49d70ceb64c"
+DIGEST = "d148d8b5087872a7eaae9e85cf20fc450f69b7eccbb82eca5964bcea385569ba"
 ARCHIVE = ROOT / "AI-Relay.zip"
 
 

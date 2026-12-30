@@ -37,7 +37,7 @@ class LiveTests(unittest.TestCase):
         batch = f"private-batch-{n}"
         rec = dict(batch=batch, accounts="dual", status="ok", level=3, workers=[])
         if plan["study_arm"] == "B":
-            rec["primary"] = launch.routing.recommend(task)
+            rec["primary"] = launch.routing.recommend(task,study=True)
             if rec["primary"] == "astra" or n == 2:
                 rec["astra"] = {"mode":"primary" if rec["primary"] == "astra" else "peer"}
         roles = ["analyst", "critic"] + (["peer"] if n == 2 else [])

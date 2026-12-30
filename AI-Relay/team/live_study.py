@@ -23,7 +23,7 @@ else:
 SERVICES = {"A":"claude_a", "B":"claude_b", "GPT":"gpt"}
 GRADES = ["id", "case", "outcome"]
 OBSERVED = ["id", *pilot.FIELDS]
-FAILURES = {"limit":"quota", "login_required":"auth", "timeout_no_retry":"timeout",
+FAILURES = {"limit":"quota", "plus_exhausted":"quota", "login_required":"auth", "timeout_no_retry":"timeout",
             "incomplete_or_refused":"refusal", "tool_policy_mismatch":"tool", "model_unconfirmed":"model",
             "effort_unavailable":"model", "codex_not_ready":"auth"}
 FAILURE_ORDER = ("quota", "auth", "timeout", "refusal", "tool", "model", "other")
@@ -130,6 +130,9 @@ def readiness(launcher):
     if (caps.get("status")!="ready" or caps.get("model")!=launcher.routing.MODEL
             or not {"medium","high"}.issubset(caps.get("efforts",()))):
         return "Codex에서 Astra Medium 및 High를 확인할 수 없습니다."
+    quota=caps.get("quota")
+    if isinstance(quota,dict) and quota.get("plan")=="plus" and quota.get("blocked") is True:
+        return "ChatGPT Plus 사용 한도가 소진되어 비교시험을 시작하지 않았습니다."
     ops=launcher.local_ops
     try:
         with tempfile.TemporaryDirectory() as directory:
@@ -161,7 +164,7 @@ def _answer_failure(text, batch, bridge):
     if REFUSAL.search(scan):
         return "refusal"
     if (not scan.strip() or batch.casefold() in scan.casefold() or bridge.UNTRUSTED.search(text)
-            or any(p.search(scan) for p in (bridge.SECRET, bridge.PRIVATE_DETAIL, bridge.UNTRUSTED, PRIVATE))):
+            or bridge.private_answer(scan) or any(p.search(scan) for p in (bridge.SECRET, bridge.UNTRUSTED, PRIVATE))):
         return "other"
     return None
 
@@ -255,7 +258,7 @@ def _validate_live(row):
         raise ValueError("incomplete observation")
     route = parsed["route"]
     if graded:
-        primary = routing.recommend(pilot.CASES[row["case"]]) if row["arm"] == "B" else None
+        primary = routing.recommend(pilot.CASES[row["case"]],study=True) if row["arm"] == "B" else None
         if (route == "unknown" or (route == "primary") != (primary == "astra")
                 or not parsed["gemini_total"]):
             raise ValueError("unexpected study route")
@@ -318,7 +321,7 @@ def score(folder):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--live", type=Path, metavar="NEW_DIR", help="새 폴더에 최대 12회 L3 독립 시험 결과 저장")
+    mode.add_argument("--live", type=Path, metavar="NEW_DIR", help="L3 최대 12회, B의 통계 과제는 Astra 주 담당으로 고정한 비교시험")
     mode.add_argument("--score", type=Path, metavar="DIR", help="채점한 grades.csv와 관측치를 pilot.csv로 병합")
     args = parser.parse_args(argv)
     try:

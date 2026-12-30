@@ -1,7 +1,7 @@
 """Exact local control requests. Never pass user text to a subprocess."""
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -70,8 +70,10 @@ def _codex_capabilities():
     return codex_peer.capabilities()
 
 
-def _codex_status():
+def _codex_status(*, usage=False):
     """The optional subscription must not break Claude-only checks or expose CLI text."""
+    supported = []
+    quota = None
     try:
         info = _codex_capabilities()
         available = info.get("efforts")
@@ -79,11 +81,17 @@ def _codex_status():
                 and isinstance(available, (list, tuple))):
             supported = [e for e in ("low", "medium", "high", "xhigh", "max") if e in available]
             if supported:
-                print("Codex 선택 기능  ·  GPT-6.3 Astra 사용 가능 강도  " + ", ".join(supported))
-                return
+                quota = info.get("quota")
     except ERRORS + (ImportError,):
         pass
-    print("Codex 선택 기능  ·  GPT-6.3 Astra 사용 가능 강도 미확인")
+    label = "  " + ", ".join(supported) if supported else " 미확인"
+    print("Codex 선택 기능  ·  GPT-6.3 Astra 사용 가능 강도" + label)
+    if usage:
+        try:
+            name = {"plus": "Codex (ChatGPT Plus)", "pro": "Codex (ChatGPT Pro 계열)"}[quota["plan"]]
+            _windows(quota["windows"], name)
+        except ERRORS:
+            print("Codex  ·  잔량 미확인")
 
 
 def _output(command, folder, env, timeout):
@@ -99,10 +107,15 @@ def _percent(value, scale):
     return 100 * value if scale == 1 else 100 - value
 
 
-def _reset(value):
+def _reset(value, *, unix=False):
     if value is None:
         return "시각 미제공"
-    at = datetime.fromisoformat(value)
+    if unix:
+        if type(value) is not int or value <= 0:
+            raise ValueError("invalid reset time")
+        at = datetime.fromtimestamp(value, timezone.utc)
+    else:
+        at = datetime.fromisoformat(value)
     if at.tzinfo is None:
         raise ValueError("missing zone")
     return at.astimezone().strftime("%m-%d %H:%M")
@@ -111,18 +124,27 @@ def _reset(value):
 def _windows(rows, provider):
     """Only print known counters and parsed dates, never raw CLI fields."""
     gemini = provider == "Gemini"
-    key, fraction, reset = (("window", "remaining_fraction", "reset_time") if gemini
-                            else ("kind", "percent", "resets_at"))
-    wanted = {"5h" if gemini else "session": "5시간", "weekly" if gemini else "weekly_all": "주간"}
+    codex = provider.startswith("Codex ")
+    if gemini:
+        key, fraction, reset = "window", "remaining_fraction", "reset_time"
+        wanted = {"5h": "5시간", "weekly": "주간"}
+    elif codex:
+        key, fraction, reset = "minutes", "used", "reset"
+        wanted = {300: "5시간", 10080: "주간"}
+    else:
+        key, fraction, reset = "kind", "percent", "resets_at"
+        wanted = {"session": "5시간", "weekly_all": "주간"}
     results = {}
     for item in rows:
         name = item.get(key)
-        if name not in wanted:
+        if name not in wanted or (codex and type(name) is not int):
             continue
         if name in results:
             raise ValueError("ambiguous quota")
         left = _percent(item[fraction], 1 if gemini else 100)
-        results[name] = f"{wanted[name]} 잔여 약 {left:.2f}%  ·  갱신 {_reset(item.get(reset))}"
+        stamp = _reset(item.get(reset), unix=codex)
+        amount = "0.01% 미만" if 0 < left < 0.005 else f"약 {left:.2f}%"
+        results[name] = f"{wanted[name]} 잔여 {amount}  ·  갱신 {stamp}"
     if not results:
         raise ValueError("missing quota")
     for name, label in wanted.items():
@@ -189,8 +211,8 @@ def _run(op, plan):
                 return 0
         print("Claude 로그인 점검 · Gemini 로그인과 Claude 모델 접근 권한은 검사하지 않습니다.")
         selected = _check(plan["accounts"])
-        if op != "usage" and plan["accounts"] == "dual":
-            _codex_status()
+        if plan["accounts"] == "dual":
+            _codex_status(usage=op in ("full", "usage"))
         if op in ("full", "usage"):
             return 0 if _usage(selected) else 1
         return 0 if selected else 1
@@ -215,7 +237,7 @@ def main(argv=None):
                         type=lambda s: "dual" if s.casefold() == "dual" else s.upper())
     parser.add_argument("--level", type=int, choices=tuple(PROFILES), default=DEFAULT_LEVEL,
                         help="1 간단, 2 표준, 3 심층, 4 정밀, 5 최우선 (기본)")
-    parser.add_argument("--usage", action="store_true", help="Gemini와 선택한 Claude 구독 잔량도 조회")
+    parser.add_argument("--usage", action="store_true", help="Gemini와 선택한 Claude, dual의 Codex 구독 잔량도 조회")
     args = parser.parse_args(argv)
     return _run("full" if args.usage else "default", team_plan(args.level, args.accounts))
 

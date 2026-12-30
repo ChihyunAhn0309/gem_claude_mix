@@ -2,7 +2,7 @@
 import io
 import json
 import os
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -81,6 +81,89 @@ class TestPeer(unittest.TestCase):
             result = self.execute(rows)
             self.assertNotEqual(result["status"], "ok")
             self.assertNotIn(b"turn/start", self.writer.getvalue())
+            with self.fake(rows):
+                self.assertNotIn("quota", peer.capabilities())
+            self.assertNotIn(b"account/rateLimits/read", self.writer.getvalue())
+
+    def probe(self, reply, plan="plus"):
+        rows = transcript()[:3]
+        rows[1]["result"]["account"].update(planType=plan, email="private@example.invalid")
+        with self.fake(rows + [dict(id=4, result=reply)]) as server:
+            info = peer.capabilities()
+            server.assert_called_once_with(20)
+        calls = [json.loads(s) for s in self.writer.getvalue().splitlines()]
+        self.assertEqual([c["method"] for c in calls],
+                         ["initialize", "initialized", "account/read", "model/list", "account/rateLimits/read"])
+        self.assertEqual(calls[-1]["params"], {})
+        self.assertEqual(info["status"], "ready")
+        self.assertEqual(info["efforts"], ["medium", "high", "max"])
+        self.assertNotIn("private", str(info))
+        return info
+
+    def test_only_default_bucket_and_actual_window_lengths(self):
+        other = dict(limitId="private", primary=dict(usedPercent=100, windowDurationMins=300))
+        weekly = dict(windowDurationMins=10080, usedPercent=47, resetsAt=1800000000, extra="private")
+        session = dict(windowDurationMins=300, usedPercent=100, resetsAt=1799999999)
+        bucket = dict(limitId="codex", primary=weekly, secondary=session, planType="plus",
+                      credits={"balance":"private"}, limitName="private")
+        data = dict(rateLimits=other, rateLimitsByLimitId={"codex":bucket, "private":other})
+        info = self.probe(data)
+        self.assertEqual(info["quota"], dict(plan="plus", blocked=True, windows=[
+            dict(minutes=300, used=100, reset=1799999999), dict(minutes=10080, used=47, reset=1800000000)]))
+        bucket.update(planType="prolite", secondary=None)
+        info = self.probe(data, plan="proLite")
+        self.assertEqual(info["quota"], dict(plan="pro", blocked=False,
+                         windows=[dict(minutes=10080, used=47, reset=1800000000)]))
+        self.assertEqual(self.probe(dict(rateLimits=bucket), plan="prolite")["quota"], info["quota"])
+
+    def test_quota_must_be_unambiguous_and_numerical(self):
+        window = dict(windowDurationMins=300, usedPercent=99.999)
+        bucket = dict(limitId="codex", primary=window)
+        self.assertEqual(self.probe(dict(rateLimits=bucket))["quota"],
+                         dict(plan="plus", blocked=False, windows=[dict(minutes=300, used=99.999, reset=None)]))
+        for raw in (None, {}, {"rateLimitsByLimitId":{"private":bucket}}, {"rateLimits":{"primary":window}},
+                    {"rateLimits":dict(bucket, limitId="private")}, {"rateLimits":dict(bucket, planType="pro")},
+                    {"rateLimits":dict(bucket, secondary=window)}, {"rateLimits":dict(bucket, primary=None)},
+                    {"rateLimitsByLimitId":{"codex":dict(bucket,limitId="private")}}):
+            self.assertNotIn("quota", self.probe(raw))
+        for bad in (dict(usedPercent=True), dict(usedPercent=-1), dict(usedPercent=101),
+                    dict(usedPercent=float("nan")), dict(usedPercent="private"),
+                    dict(windowDurationMins=300.0), dict(windowDurationMins=600)):
+            invalid = dict(bucket, primary=dict(window, **bad))
+            self.assertNotIn("quota", self.probe(dict(rateLimits=invalid)))
+
+    def test_quota_exhaustion_survives_missing_or_invalid_sibling_and_reset(self):
+        for invalid in (None, [], dict(windowDurationMins=10080, usedPercent=None),
+                        dict(windowDurationMins=300, usedPercent=12)):
+            for reset in (True, -1, 1800000000000):
+                session = dict(usedPercent=100, windowDurationMins=300, resetsAt=reset)
+                for a, b in ((invalid, session), (session, invalid)):
+                    data = dict(limitId="codex", primary=a, secondary=b)
+                    self.assertEqual(self.probe(dict(rateLimits=data))["quota"],
+                                     dict(plan="plus", blocked=True, windows=[dict(minutes=300, used=100, reset=None)]))
+
+    def test_account_and_model_stops_during_quota_are_binding(self):
+        for msg, status in ((event("account/updated", authMode=None), "login_required"),
+                            (event("account/updated", authMode="apikey"), "subscription_not_confirmed"),
+                            (event("model/rerouted"), "model_unconfirmed"),
+                            (dict(id=4, method="approval"), "unexpected_tool"),
+                            (dict(id=4, error={"message":"refusal"}), "incomplete_or_refused"),
+                            (dict(id=4, error={"message":"private 429"}), "limit")):
+            with self.fake(transcript()[:3] + [msg]):
+                self.assertEqual(peer.capabilities(), dict(model=peer.MODEL, efforts=[], status=status))
+                self.assertNotIn(b"turn/start", self.writer.getvalue())
+
+    def test_quota_error_or_timeout_preserves_verified_efforts(self):
+        for tail in ([], [dict(id=4, error={"message":"unsupported method"})]):
+            with self.fake(transcript()[:3] + tail):
+                self.assertEqual(peer.capabilities(), {"status":"ready", "model":peer.MODEL,
+                                                       "efforts":["medium","high","max"]})
+        @contextmanager
+        def timeout(_):
+            yield SimpleNamespace(lookup=lambda:["high"], plan="plus", call=lambda *_:{})
+            raise peer._Stop("timeout_no_retry")
+        with patch.object(peer, "_server", timeout):
+            self.assertEqual(peer.capabilities(), {"status":"ready", "model":peer.MODEL, "efforts":["high"]})
 
     def test_one_ephemeral_turn(self):
         for role, effort in (("peer", "medium"), ("analyst", "high"), ("optimizer", "max")):
@@ -91,6 +174,7 @@ class TestPeer(unittest.TestCase):
             self.assertEqual(result["tokens"], dict(model=peer.MODEL, input=180, output=73,
                                                     cache_read=320, cache_write=0))
             calls = [json.loads(line) for line in self.writer.getvalue().splitlines()]
+            self.assertNotIn("account/rateLimits/read", [c["method"] for c in calls])
             self.assertEqual(sum(r["method"] == "turn/start" for r in calls), 1)
             self.assertEqual(calls[-1]["params"]["effort"], effort)
             self.assertTrue(calls[-2]["params"]["isolatedDynamicTools"])
@@ -135,6 +219,7 @@ class TestPeer(unittest.TestCase):
             rows[-2]["params"]["tokenUsage"]["total"]["debug"] = "private"
             item = self.execute(rows)
             self.assertEqual(item["status"], "quarantined")
+            self.assertEqual(item["quarantine_reason"],"oversize" if len(message)>24000 else "safety_filter")
             self.assertNotIn("answer", item)
             self.assertNotIn("private", str(item))
             self.assertEqual(item["tokens"], dict(model=peer.MODEL, input=180,
