@@ -1,0 +1,202 @@
+"""No model calls or user records. All data goes to a temporary directory."""
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+if __package__:
+    from . import usage_log as log
+else:
+    import usage_log as log
+
+
+class UsageLog(unittest.TestCase):
+    def setUp(self):
+        temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = temp / "AI-Relay" / "usage"
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(temp)))
+        self.enterContext(patch.object(log.bridge, "LEDGER", self.root.parent / "runs"))
+        self.enterContext(patch.object(log.bridge, "invoke", side_effect=AssertionError("no CLI")))
+        self.plan = dict(gemini_model="gemini-4-neon-xhigh", level=4, panel=False, claude_effort="xhigh")
+
+    def test_worker_summary_includes_chat_without_disclosing_private_data(self):
+        current=dt.datetime.now(log.UTC)
+        log.bridge.LEDGER.mkdir(parents=True)
+        base=dict(account="B",role="tester",requested_effort="high",status="ok",
+                  tokens={"output":123},answer="private text")
+        def save(batch,worker,days=0):
+            stamp=(current-dt.timedelta(days=days)).isoformat()
+            log.bridge.ledger_file(batch).write_text(json.dumps(dict(
+                batch=batch,started=stamp,workers=[worker])),encoding="utf8")
+        save("before",base)
+        save("chatone",dict(base,max_output=16000,answer_chars=41))
+        save("chattwo",dict(base,max_output=16000,answer_chars=0,output_notice="truncated",
+                            status="incomplete_or_refused",tokens={"output":16000}))
+        save("old",dict(base,role="critic"),days=10)
+        save("invalid",dict(base,role="private role"))
+        save("bad",dict(base,tokens={"output":True}))
+        text=log.summary(now=current)
+        self.assertIn("B · tester · high · 요청 상한 미기록",text)
+        self.assertIn("상한 16,000 · 정상 1/2건 · 한도 중단 기록 1건",text)
+        self.assertIn("합계 16,123",text)
+        self.assertIn("전달 글자  관측 2/2건 · 합계 41",text)
+        self.assertIn("Claude 배치 2건 제외",text)
+        self.assertNotIn("private",text)
+        self.assertNotIn("critic",text)
+        self.assertNotIn("chatone",text)
+        self.assertIn("critic",log.summary(days=0,now=current))
+
+    def test_live_shape_resumed_process_is_cumulative(self):
+        start = dict(total_tokens=37486,input_tokens=30081,output_tokens=7405,
+                     thinking_tokens=7073,cache_read_tokens=24344)
+        end = dict(total_tokens=47086,input_tokens=37005,output_tokens=10081,
+                   thinking_tokens=9417,cache_read_tokens=89027)
+        self.assertEqual(log.turn_usage(start),start)
+        delta = log.turn_usage(end,resumed=True,previous=start)
+        self.assertEqual(delta,dict(total_tokens=9600,input_tokens=6924,output_tokens=2676,
+                                    thinking_tokens=2344,cache_read_tokens=64683))
+        self.assertEqual(start["total_tokens"]+delta["total_tokens"],end["total_tokens"])
+        self.assertEqual(log.turn_usage(end,resumed=True,previous={"total_tokens":37486})["output_tokens"],None)
+        for previous in (None,end,dict(start,total_tokens=52000),dict(start,input_tokens=False)):
+            self.assertIsNone(log.turn_usage(end,resumed=True,previous=previous))
+
+    def test_only_whitelisted_counters_and_no_overwrite(self):
+        usage = dict(total_tokens=282, input_tokens=278, output_tokens=4,
+                     thinking_tokens=2, cache_read_tokens=30214, text="sensitive",
+                     conversation_id="private-id", debug=["private"])
+        plan = dict(self.plan, conversation_id="private-id", task="sensitive", workspace="private")
+        result = log.record("123-ABC", plan, usage, resumed=True)
+        self.assertEqual(result["status"], "recorded")
+        file = self.root / "batch-123-abc.json"
+        raw = file.read_bytes()
+        saved = json.loads(raw)
+        self.assertTrue(saved["resumed"])
+        self.assertEqual(saved["usage"], {k: usage[k] for k in log.COUNTERS})
+        self.assertEqual(log.record("123-abc", plan, {})["status"], "duplicate")
+        self.assertEqual(file.read_bytes(), raw)
+        out = log.summary()
+        self.assertIn("이어가기", out)
+        self.assertIn("합계 282", out)
+        self.assertNotIn("30,214", out)
+        for value in ("private", "sensitive", "conversation_id", "workspace", str(self.root)):
+            self.assertNotIn(value, out + raw.decode())
+
+    def test_reject_invalid_input(self):
+        for value in ("..", "../other", None, True, "foo/x", "x"*65, "가나다"):
+            self.assertEqual(log.record(value, self.plan, {})["status"], "invalid_input")
+        for value in (-1, True, 3.0, "3", [], {"text":"foo"}, 2**64):
+            self.assertEqual(log.record("abc", self.plan, {"cache_read_tokens":value})["status"],
+                             "invalid_input")
+        self.assertEqual(log.record("abc", self.plan, [])["status"], "invalid_input")
+        for patch_plan in (dict(level=True), dict(gemini_model="private data"),
+                           dict(panel=1), dict(claude_effort="invalid")):
+            result = log.record("abc", dict(self.plan, **patch_plan), {})
+            self.assertEqual(result["status"], "invalid_input")
+        self.assertFalse(self.root.exists())
+
+    def test_partial_missing_and_zero_are_distinct(self):
+        log.record("empty", self.plan, None)
+        log.record("partial", self.plan, {"input_tokens":25,"output_tokens":15})
+        log.record("explicit", self.plan, {"total_tokens":0})
+        self.assertIn("관측 1/3건 · 합계 0 · 중앙값 0", log.summary())
+        self.assertIsNone(json.loads((self.root / "batch-partial.json").read_bytes())["usage"]["total_tokens"])
+
+    def test_independent_groups_and_peer_matching(self):
+        plan = dict(self.plan, panel=True, roles={"analyst":{"effort":"max"}})
+        log.record("verify", plan, {"total_tokens":500})
+        log.record("other", plan, {"total_tokens":601})
+        log.record("base", self.plan, {"total_tokens":700}, resumed=True)
+        log.record("third", self.plan, {"total_tokens":800})
+        peer_model = "gemini-4-carbon-high"
+        ledger = {"panel":True, "level":4, "lead":"neon","batch":"verify",
+                  "peer":{"requested_model":peer_model,"role":"replicator","tools_allowed":False,
+                          "tokens":{"model":peer_model,"total":50}},
+                  "workers":[{"tokens":{"input":9876543}}]}
+        log.bridge.LEDGER.mkdir()
+        for name in ("verify","other"):
+            log.bridge.ledger_file(name).write_text(json.dumps(ledger), encoding="utf-8")
+        text = log.summary()
+        self.assertIn("합계 1,101 · 중앙값 550.5", text)
+        self.assertIn("검산  관측 1/2건 · 합계 50", text)
+        self.assertIn("Claude max/xhigh", text)
+        self.assertEqual(text.count("  L4"), 3)
+        self.assertNotIn("9,876,543", text)
+        ledger["peer"]["tokens"]["model"] = "gemini-4-neon-xhigh"
+        log.bridge.ledger_file("verify").write_text(json.dumps(ledger), encoding="utf-8")
+        self.assertIn("검산  관측 0/2건 · 미확인", log.summary())
+
+    def test_cli_period_and_corrupt_data(self):
+        self.assertIn("실행이 없습니다", log.summary())
+        self.assertFalse(self.root.exists())
+        log.record("trial", self.plan, {"total_tokens":3500})
+        (self.root / "batch-corrupt.json").write_bytes(b"private-data")
+        later = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=8)
+        self.assertIn("실행이 없습니다", log.summary(now=later))
+        self.assertIn("합계 3,500", log.summary(days=0, now=later))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(log.main(["--days","0"]),0)
+        self.assertIn("읽을 수 없는 기록 1건", output.getvalue())
+        self.assertNotIn("private-data", output.getvalue())
+
+    def test_write_failure(self):
+        with patch.object(Path, "open", side_effect=PermissionError()):
+            self.assertEqual(log.record("trial", self.plan, {})["status"], "storage_error")
+
+    def test_group_by_account_opus_and_outcome_with_unknown_usage(self):
+        plan = dict(self.plan, accounts="dual", opus="mixed")
+        for i, (accounts, opus, outcome, total) in enumerate([
+                ("dual", "mixed", "complete", 10),
+                ("A", "mixed", "complete", 20),
+                ("dual", "56", "complete", 30),
+                ("dual", "mixed", "unverified", 40),
+                ("dual", "mixed", "failed", 50),
+                ("dual", "mixed", "interrupted", None),
+                ("dual", "mixed", "interrupted", 0)]):
+            result = log.record(f"trial-{i}", dict(plan, accounts=accounts, opus=opus),
+                                None if total is None else {"total_tokens":total}, outcome=outcome)
+            self.assertEqual(result["status"], "recorded")
+        text = log.summary()
+        self.assertEqual(text.count("  L4"), 6)
+        self.assertIn("기간 전체 총괄  관측 6/7건 · 합계 150 · 중앙값 25", text)
+        self.assertIn("관측 1/2건 · 합계 0 · 중앙값 0", text)
+        for label in ("완료", "미검증", "실패", "중단", "A · Opus 혼합 설정", "dual · Opus 5.6"):
+            self.assertIn(label, text)
+
+    def test_older_records_and_rejected_labels(self):
+        for option in ({"accounts":"private"}, {"opus":"private"}):
+            self.assertEqual(log.record("bad", dict(self.plan, **option), {})["status"], "invalid_input")
+        for outcome in ([], "private", None):
+            self.assertEqual(log.record("bad", self.plan, {}, outcome=outcome)["status"], "invalid_input")
+        log.record("legacy", self.plan, {"total_tokens":19})
+        file = self.root / "batch-legacy.json"
+        saved = json.loads(file.read_bytes())
+        for field in ("accounts", "opus", "outcome"):
+            self.assertEqual(saved.pop(field), "unknown")
+        file.write_text(json.dumps(saved), encoding="utf-8")
+        text = log.summary()
+        self.assertIn("결과 미확인", text)
+        self.assertIn("계정 미확인 · Opus 미확인", text)
+        self.assertIn("합계 19", text)
+
+    def test_failed_lead_still_counts_observed_peer_cost(self):
+        plan = dict(self.plan, panel=True, accounts="dual", opus="mixed")
+        log.record("trial", plan, None, outcome="failed")
+        log.record("other", plan, None, outcome="interrupted")
+        model = "gemini-4-carbon-high"
+        ledger = {"batch":"trial", "level":4, "lead":"neon", "panel":True,
+                  "peer":{"requested_model":model, "role":"replicator","tools_allowed":False,
+                          "tokens":{"model":model,"total":321}}}
+        log.bridge.LEDGER.mkdir()
+        log.bridge.ledger_file("trial").write_text(json.dumps(ledger), encoding="utf-8")
+        text = log.summary()
+        self.assertIn("기간 전체 총괄  관측 0/2건 · 미확인", text)
+        self.assertIn("기간 전체 추가 검산  관측 1/2건 · 합계 321", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

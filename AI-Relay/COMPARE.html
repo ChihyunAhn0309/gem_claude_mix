@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Plus 구독 비교표</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f2;color:#183733;font:15px/1.65 "Malgun Gothic","맑은 고딕",sans-serif;word-break:keep-all}
+main{width:min(1180px,94%);margin:26px auto 48px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,3vw,36px);letter-spacing:-1.4px;margin:14px 0 2px}
+h2{font-size:19px;letter-spacing:-.5px}
+a{color:#006c59;font-weight:bold;text-underline-offset:4px}
+small,.hint,summary{font-size:13px;color:#4a6660}
+section{border-radius:14px;border:1px solid #d9e2db;background:#fff;padding:22px 24px;margin-top:18px}
+.toolbar,.line,.tools{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.toolbar,.line{justify-content:space-between}
+button,select,input{font:inherit;color:inherit;background:white;border:1px solid #bdcec7;border-radius:8px;padding:8px 10px;min-width:0;width:100%;height:42px}
+button{cursor:pointer;width:auto;font-size:14px;font-weight:bold;height:auto;padding:7px 14px}
+button:hover{background:#ebf6f1}
+button.primary{background:#006c59;border-color:#006c59;color:white}
+button.primary:hover{background:#005344}
+:focus-visible{outline:3px solid #62bcac;outline-offset:2px}
+input:invalid{border-color:#b63719}
+input::placeholder{color:#657a72;font-size:13px}
+input[type=number]{font-variant-numeric:tabular-nums}
+.settings,.cards{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:14px;margin-top:12px}
+.settings label{font-size:14px;font-weight:bold}
+.settings input,.settings select{display:block;font-weight:normal;margin-top:5px}
+.cards{grid-template-columns:repeat(4,1fr);gap:10px}
+.card{background:#f3f7f4;padding:13px 16px;border-radius:10px;font-size:13px}
+.card strong{display:block;font-size:clamp(18px,2vw,25px);font-variant-numeric:tabular-nums;letter-spacing:-.7px;overflow-wrap:anywhere;line-height:1.4;margin-top:3px}
+.card:last-child{background:#e1f2eb;color:#006c59}
+.notice{border-left:3px solid #006c59;background:#f2f8f6;padding:8px 12px;font-size:14px;margin-top:12px}
+.warning{color:#854417;background:#fff5e6;border-color:#d58c3f}
+.fine{font-size:14px;margin-top:10px}
+details{margin-top:9px;font-size:14px}
+summary{cursor:pointer;color:#006c59;font-weight:bold}
+details p{margin-top:5px}
+.legend{font-size:14px;margin:7px 0 16px}
+.legend b,.pairid,.arm{color:#006c59}
+fieldset{padding:0;margin:0;border:0;min-width:0}
+fieldset[disabled]{opacity:.57}
+.grid{display:grid;grid-template-columns:32px 1fr 1fr 1.1fr;align-items:center;gap:14px}
+.titles{font-size:13px;color:#446861;font-weight:bold}
+.group{display:grid;grid-template-columns:1fr 1fr 1fr 1.3fr;gap:6px;min-width:0}
+.group div{text-align:center;font-size:12px}
+.title{text-align:center;padding:5px;background:#e8f4ee;border-radius:6px;margin-bottom:5px}
+.b .title{background:#eef1f9;color:#34486c}
+.pair{padding:10px 0;border-top:1px solid #e2ebe6}
+.titles{padding-bottom:8px}
+.pairid{font-weight:bold;text-align:center}
+.pair input,.pair select{font-size:14px;padding:6px}
+.pair input[type=number]{appearance:textfield;-moz-appearance:textfield;text-align:center}
+.pair input::-webkit-inner-spin-button,.pair input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.pair .arm,.pair .caption{display:none}
+#message{color:#006c59;font-size:14px;overflow-wrap:anywhere}
+#message.error{color:#a13219}
+footer{margin-top:14px;font-size:13px;color:#4a6660}
+@media(max-width:1020px){
+ .settings,.cards{grid-template-columns:1fr 1fr}
+ .titles{display:none}
+ .pair{grid-template-columns:32px 1fr 1fr;gap:9px}
+ .pair .memo{grid-column:2/-1}
+ .pair .arm,.pair .caption{display:block;font-size:12px;text-align:center}
+ .pair .arm{font-weight:bold;text-align:left}
+ .pair .b .arm{color:#34486c}
+}
+@media(max-width:740px){
+ main{margin-top:16px}
+ section{padding:16px 14px}
+ .settings{gap:10px;grid-template-columns:1fr 1fr}
+ .settings label:first-child,.settings label:nth-child(2){grid-column:1/-1}
+ .pair{grid-template-columns:1fr;gap:7px}
+ .pairid{text-align:left}
+ .pairid::after{content:'번 작업 쌍'}
+ .pair .memo{grid-column:auto}
+ .card{padding:10px}
+ .tools{gap:5px}
+ button{padding:7px 9px}
+ .pair select{padding:4px}
+ .group{grid-template-columns:1fr 1fr 1fr 1.4fr;gap:4px}
+}
+</style>
+</head>
+<body>
+<main>
+ <nav class="toolbar">
+  <a href="START.html">← 시작 화면</a>
+  <div class="tools">
+   <button type="button" id="clear">새 비교표</button>
+   <button type="button" id="load">JSON 불러오기</button>
+   <button type="button" class="primary" id="save">JSON 저장</button>
+   <input type="file" id="file" accept="application/json,.json" hidden>
+  </div>
+ </nav>
+ <p id="message" role="status"></p>
+ <h1>Plus 구독 비교표</h1>
+ <p>난이도와 완료 기준이 비슷한 작업을 한 쌍으로 묶어, Plus를 추가하면 내 시간이 얼마나 줄어드는지 비교합니다.</p>
+ <p class="hint">인터넷 연결 없이 동작합니다. 자동 저장하지 않으니 창을 닫기 전에 JSON 파일을 저장하세요.</p>
+ <section>
+  <h2>비교 조건</h2>
+  <div class="settings">
+   <label>B에서 사용할 구독<select id="mode"><option value="">조건 선택</option><option value="pro">현재 Pro로 예행연습</option><option value="plus">실제 Plus 사용</option></select></label>
+   <label>월 작업 수<small> (건)</small><input id="monthly" type="number" min="1" max="100000" step="1" placeholder="비슷한 작업만 합산"></label>
+   <label>Plus 월 비용<small> (원)</small><input id="fee" type="number" min="1" max="100000000" step="1" placeholder="세금 포함 실결제액"></label>
+   <label>내 시간당 가치<small> (원)</small><input id="hour" type="number" min="1" max="100000000" step="1" placeholder="한 시간의 가치"></label>
+  </div>
+  <p id="condition" class="fine"></p>
+ </section>
+ <section aria-live="polite">
+  <div class="line"><h2>월간 추정 결과</h2><span class="hint" id="sample"></span></div>
+  <div class="cards">
+   <div class="card">건당 직접 시간 절감<strong id="per">—</strong></div>
+   <div class="card">월 직접 시간 절감<strong id="hours">—</strong></div>
+   <div class="card">월 손익분기 시간<strong id="threshold">—</strong></div>
+   <div class="card">월 순편익 추정<strong id="net">—</strong></div>
+  </div>
+  <p id="quality" class="fine"></p>
+  <p id="variation" class="hint"></p>
+  <p id="verdict" class="notice"></p>
+  <details>
+   <summary>계산 방법과 해석</summary>
+   <p>두 작업을 모두 완료하고 시간과 결함 수를 전부 입력한 쌍만 계산합니다. 각 쌍에서 A의 직접 시간에서 B의 직접 시간을 뺀 뒤, 그 차이의 중앙값을 구합니다. 음수는 B에서 더 오래 걸렸다는 뜻입니다. 순수 대기도 같은 방식으로 따로 비교합니다.</p>
+   <p>월 절감 시간은 건당 직접 시간 절감 × 월 작업 수입니다. 월 손익분기 시간(분)은 60 × Plus 월 비용 ÷ 시간당 가치입니다. 월 순편익은 월 절감 시간을 시간 단위로 바꿔 시간당 가치를 곱한 뒤 Plus 월 비용을 뺀 값입니다. 대기 시간과 결함 수는 금액에 포함하지 않습니다.</p>
+   <p>완료율은 각 조건에서 결과를 선택한 작업 중 완료한 비율입니다. 미완료를 빼면 절감 효과가 과장될 수 있습니다. 관찰한 범위는 신뢰구간이 아닙니다. 여섯 쌍으로 장기 효과를 단정하기 어려우므로 완료율과 결함 수도 함께 보세요.</p>
+  </details>
+ </section>
+ <section>
+  <div class="line"><h2>작업 기록</h2><span class="hint">홀수 쌍은 A부터, 짝수 쌍은 B부터 시도해 보세요.</span></div>
+  <p class="legend"><b>A</b>는 Claude와 Gemini를 쓰고, <b>B</b>는 같은 조합에 ChatGPT를 추가합니다. 같은 답을 재사용하지 않도록 두 작업의 입력을 바꾸세요. 직접 시간에는 설명·인계·검증·수정을 포함하고, 손을 놓고 기다린 시간은 대기 칸에 따로 적으세요. 두 결과를 같은 기간 검토한 뒤 발견한 결함을 적고, 없으면 0을 입력하세요.</p>
+  <fieldset id="entries" aria-label="여섯 작업 쌍">
+   <div class="grid titles" aria-hidden="true">
+    <div>쌍</div>
+    <div><div class="title">A · Claude + Gemini</div><div class="group"><div>직접(분)</div><div>대기(분)</div><div>결함 수</div><div>결과</div></div></div>
+    <div class="b"><div class="title" id="bTitle">B · ChatGPT 추가</div><div class="group"><div>직접(분)</div><div>대기(분)</div><div>결함 수</div><div>결과</div></div></div>
+    <div>작업명 · 인계 시간 · 한도 등</div>
+   </div>
+   <div id="pairs"></div>
+  </fieldset>
+  <p class="hint">조건을 바꾸려면 현재 기록을 저장한 뒤 새 비교표를 여세요. 민감한 연구 내용이나 인증 정보를 메모에 넣지 마세요.</p>
+ </section>
+ <footer>JSON 파일은 직접 보관합니다. 다른 환경에서 이어 쓸 때는 이 페이지에서 해당 파일을 불러오세요.</footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const basics = ['monthly','fee','hour'];
+const fields = ['active','wait','bugs','result'];
+const sides = ['A','B'];
+const nPairs = 6;
+const range = Array.from({length:nPairs},(_,i)=>i+1);
+const identifier = (i,s,f) => s+i+'-'+f;
+const names = ['직접(분)','대기(분)','결함 수','결과'];
+const labels = {pro:'Pro 예행연습', plus:'Plus 실측'};
+let mode = '';
+let dirty = false;
+window.addEventListener('beforeunload',event=>{
+ if(dirty){event.preventDefault();event.returnValue=''}
+});
+function group(i,s) {
+ const block = document.createElement('div');
+ block.className = s.toLowerCase();
+ block.innerHTML = '<div class="arm"></div><div class="group"></div>';
+ block.firstElementChild.textContent = s==='A' ? 'A · Claude + Gemini' : 'B · ChatGPT 추가';
+ fields.forEach((field,j)=>{
+   const label = document.createElement('label');
+   label.innerHTML = '<span class="caption">'+names[j]+'</span>' + (field==='result'
+     ? '<select><option value="">선택</option><option value="done">완료</option><option value="open">미완료</option></select>'
+     : '<input type="number" min="0" max="1000000" step="'+(field==='bugs'?'1':'0.01')+'">');
+   const input=label.lastElementChild;
+   input.id=identifier(i,s,field);
+   input.setAttribute('aria-label',i+'번 '+s+' '+names[j]);
+   block.lastElementChild.append(label);
+ });
+ return block;
+}
+for (const i of range) {
+ const pair=document.createElement('div');
+ pair.className='grid pair';
+ pair.innerHTML='<div class="pairid">'+i+'</div>';
+ pair.append(group(i,'A'),group(i,'B'));
+ const memo=document.createElement('input');
+ memo.id='note'+i;
+ memo.className='memo';
+ memo.maxLength=1500;
+ memo.placeholder='작업명과 특이사항';
+ memo.setAttribute('aria-label',i+'번 쌍 메모');
+ pair.append(memo);
+ el('pairs').append(pair);
+}
+const controls = [...document.querySelectorAll('.settings input, #pairs input, #pairs select')];
+const rowControls = controls.filter(x=>!basics.includes(x.id));
+const hasData = items => items.some(x=>x.value!=='' || x.validity.badInput);
+const invalid = () => controls.find(x=>!x.validity.valid);
+function condition(key) {
+ mode=key;
+ el('mode').value=mode;
+ el('entries').disabled=!mode;
+ el('condition').textContent=mode==='pro'
+  ? 'Pro로 역할 분담만 시험합니다. 요금은 Plus 기준으로 입력하세요. 실제 Plus의 한도와 성과는 달라질 수 있습니다.'
+  : mode==='plus' ? '실제 Plus로 수행한 작업만 입력하세요. Pro 예행연습 기록은 따로 저장합니다.'
+  : '먼저 B에서 사용할 구독을 선택하세요. 두 구독의 기록은 파일을 나눠 관리합니다.';
+ document.querySelectorAll('#bTitle, .b .arm').forEach(x=>x.textContent='B · '+(labels[mode]||'ChatGPT 추가'));
+ update();
+}
+el('mode').addEventListener('change',e=>{
+ if (hasData(rowControls)) {
+  e.target.value=mode;
+  message('이 표에는 이미 기록이 있습니다. JSON 저장 후 새 비교표에서 조건을 바꾸세요.',true);
+  return;
+ }
+ message('');
+ condition(e.target.value);
+});
+function number(id) {
+ const x=el(id);
+ return x.value!=='' && x.validity.valid ? x.valueAsNumber : null;
+}
+function median(values) {
+ const a=[...values].sort((a,b)=>a-b), m=Math.floor(a.length/2);
+ return a.length%2 ? a[m] : (a[m-1]+a[m])/2;
+}
+const fmt = (x,d=2) => (Math.abs(x)<0.5*10**(-d)?0:x).toLocaleString('ko-KR',{maximumFractionDigits:d});
+const mins = x=>fmt(x)+'분';
+const metric = (id,val)=>el(id).textContent=val ?? '—';
+function update(){
+ const monthly=number('monthly'),fee=number('fee'),hour=number('hour');
+ const totals=sides.map(()=>({done:0,attempts:0,bugs:0}));
+ const times=[],waits=[];
+ let partial=0;
+ for(const i of range) {
+  const pair=sides.map((side,j)=>{
+   const id=f=>identifier(i,side,f);
+   const status=el(id('result')).value, val=fields.slice(0,3).map(f=>number(id(f)));
+   if(status) totals[j].attempts++;
+   if(status==='done') totals[j].done++;
+   if((!status && val.some(x=>x!==null)) || (status==='done' && val.includes(null))) partial++;
+   return status==='done' && !val.includes(null) ? val : null;
+  });
+  if(pair.every(Boolean)) {
+   times.push(pair[0][0]-pair[1][0]);
+   waits.push(pair[0][1]-pair[1][1]);
+   pair.forEach((v,j)=>totals[j].bugs+=v[2]);
+  }
+ }
+ const n=times.length, per=n?median(times):null;
+ const saved=n && monthly ? per*monthly : null;
+ const net=saved!==null && fee && hour ? saved*hour/60-fee : null;
+ metric('sample',(labels[mode]||'조건 선택 전')+' · 계산에 포함한 쌍 '+n+' / '+nPairs);
+ metric('per',n?mins(per):null);
+ metric('hours',saved===null?null:mins(saved));
+ metric('threshold',fee && hour ? mins(60*fee/hour):null);
+ metric('net',net===null?null:fmt(net,0)+'원');
+ const rate=t=>t.attempts ? fmt(100*t.done/t.attempts,1)+'% ('+t.done+'/'+t.attempts+')' : '미기록';
+ const [a,b]=totals;
+ metric('quality','완료율　A '+rate(a)+'　 B '+rate(b)+(n?'　 ·　계산에 포함한 쌍의 사후 결함　A '+a.bugs+'건　 B '+b.bugs+'건':''));
+ metric('variation',n?'건당 직접 시간 차이 '+mins(Math.min(...times))+(n>1?' ~ '+mins(Math.max(...times)):'')+'　 ·　건당 순수 대기 절감 중앙값 '+mins(median(waits))+(n===nPairs?'　 ·　여섯 쌍의 단기 추정치입니다.':''):'');
+ const warnings=[];
+ if(invalid()) warnings.push('입력 범위와 소수 자릿수를 확인하세요.');
+ if(partial) warnings.push('시간·결함 또는 결과가 빠진 작업이 '+partial+'건 있습니다.');
+ if(a.attempts!==b.attempts) warnings.push('A와 B의 기록 건수가 다릅니다.');
+ if(a.done<a.attempts || b.done<b.attempts) warnings.push('미완료 쌍이 계산에서 제외됐습니다.');
+ if(a.attempts*b.done<b.attempts*a.done) warnings.push('B의 완료율이 낮습니다.');
+ if(b.bugs>a.bugs) warnings.push('B에서 사후 결함이 더 많습니다.');
+ if(n && n<nPairs) warnings.push('일부 쌍만 반영한 잠정값입니다.');
+ if(n && Math.min(...times)<0 && Math.max(...times)>0) warnings.push('작업에 따라 유리한 조건이 달라집니다.');
+ const info=!mode?'B의 구독 조건을 선택하면 기록을 시작할 수 있습니다.'
+  : !n?'완료한 한 쌍의 시간과 결함 수를 입력하면 계산합니다.'
+  : net===null?'월 작업 수, Plus 월 비용, 시간당 가치를 모두 입력하면 순편익을 계산합니다.'
+  : (mode==='pro'?'Pro 예행연습에서는 ':'입력한 작업 기준으로 ')+(Math.abs(net)<0.5?'시간 가치와 비용이 비슷합니다.':net>0?'직접 시간 절감 가치가 월 비용을 넘습니다.':'직접 시간 절감 가치가 월 비용에 못 미칩니다.');
+ metric('verdict',[info,...warnings].join(' '));
+ el('verdict').classList.toggle('warning',warnings.length>0 || mode==='pro');
+}
+function message(text,error=false) {
+ el('message').textContent=text;
+ el('message').classList.toggle('error',error);
+}
+controls.forEach(x=>x.addEventListener('input',()=>{dirty=true;message('');update()}));
+el('clear').onclick=()=>{
+ if(hasData(controls) && !confirm('현재 입력을 모두 지우고 새 표를 열까요? 저장하지 않은 기록은 사라집니다.')) return;
+ controls.forEach(x=>x.value='');
+ dirty=false;
+ condition('');
+ message('빈 비교표를 열었습니다.');
+};
+el('save').onclick=()=>{
+ if(!mode){message('먼저 B 구독 조건을 선택하세요.',true);return}
+ const problem=invalid();
+ if(problem){problem.reportValidity();return}
+ const data={format:'AI-Relay-compare-v1',mode,values:Object.fromEntries(controls.map(x=>[x.id,x.value]))};
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'}));
+ link.download='AI-Relay-'+mode+'-'+new Date().toISOString().replace(/[^0-9]/g,'').slice(0,14)+'.json';
+ link.click();
+ dirty=false;
+ setTimeout(()=>URL.revokeObjectURL(link.href),3000);
+ message('JSON 파일 다운로드를 요청했습니다. 다운로드 폴더를 확인하세요.');
+};
+el('load').onclick=()=>el('file').click();
+el('file').onchange=async e=>{
+ const file=e.target.files[0];
+ e.target.value='';
+ if(!file)return;
+ try{
+  if(file.size>200000)throw Error();
+  const data=JSON.parse(await file.text());
+  if(data.format!=='AI-Relay-compare-v1'||!['pro','plus'].includes(data.mode)||!data.values||Object.keys(data.values).length!==controls.length)throw Error();
+  for(const x of controls){
+   const v=data.values[x.id];
+   if(typeof v!=='string'||v.length>1500)throw Error();
+   const test=x.cloneNode(true);
+   test.value=v;
+   if(test.value!==v||!test.validity.valid)throw Error();
+  }
+  if(hasData(controls) && !confirm('현재 입력을 불러온 '+labels[data.mode]+' 기록으로 교체할까요? 저장하지 않은 내용은 사라집니다.'))return;
+  controls.forEach(x=>x.value=data.values[x.id]);
+  dirty=false;
+  condition(data.mode);
+  message(labels[mode]+' 기록을 불러왔습니다.');
+ }catch{message('파일 형식이나 값이 올바르지 않습니다. 이 표에서 저장한 JSON 파일을 선택하세요.',true)}
+};
+condition('');
+</script>
+</body>
+</html>

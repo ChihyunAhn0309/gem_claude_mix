@@ -1,0 +1,130 @@
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+if __package__:
+    from . import guard_metrics as guard
+else:
+    import guard_metrics as guard
+
+
+def case(name="private-id", times=(12, 12, 12), work=300, correct=True):
+    return {"id": name, "work": work, "duration_ms": list(times), "correct": correct}
+
+
+def data(*items):
+    return json.dumps({"cases": items})
+
+
+def thousand_cases():
+    baseline = [case(f"private-{i}", [100] * 3, correct=i not in (1, 1000))
+                for i in range(1, 1001)]
+    candidate = [case(f"private-{i}", [100 + max(0, i - 990)] * 3, correct=i not in (2, 1000))
+                 for i in range(1000, 0, -1)]
+    return data(*baseline), data(*candidate)
+
+
+class GuardTests(unittest.TestCase):
+    def run_guard(self, a, b, expected, *opts):
+        with patch.object(guard.Path, "read_text", side_effect=[a, b]), \
+                redirect_stdout(io.StringIO()) as output:
+            status = guard.main(["private-dir/base.json", "private-dir/new.json", *opts])
+        self.assertEqual(status, expected)
+        self.assertNotIn("private", output.getvalue())
+        report = json.loads(output.getvalue())
+        self.assertIs(report["pass"], expected == 0)
+        return report
+
+    def test_medians_and_gains(self):
+        b = data(case(times=(8, 1000, 8)))
+        row = self.run_guard(data(case()), b, 0)["cases"][0]
+        self.assertEqual(row["throughput_gain_pct"], 50)
+        self.assertAlmostEqual(row["time_increase_pct"], -100 / 3)
+
+    def test_no_offset_and_order_independence(self):
+        a = data(case(), case("slow"))
+        b = data(case("slow", [13] * 3), case(times=[1] * 3))
+        rows = self.run_guard(a, b, 1)["cases"]
+        self.assertTrue(rows[0]["pass"])
+        self.assertTrue(rows[1]["regression"])
+
+    def test_tolerance_equality_and_even_median(self):
+        a = data(case(times=[0.1, 0.2, 0.2, 0.3]))
+        b = data(case(times=[0.21, 0.21, 0.23, 0.23]))
+        self.run_guard(a, a, 0)
+        self.run_guard(a, b, 0, "--tolerance-pct", "10")
+        self.run_guard(a, b, 1, "--tolerance-pct", "9.9999")
+
+    def test_either_correctness_flag_is_required(self):
+        good, bad = data(case()), data(case(correct=False))
+        self.run_guard(good, bad, 1, "--tolerance-pct", "100")
+        self.run_guard(bad, good, 1)
+
+    def test_case_mismatches(self):
+        for b in [data(), data(case("other")), data(case(), case()), data(case(work=301)),
+                  data(case(times=[12] * 4)), data(case(times=[12] * 2)),
+                  data(case("")), data(case(correct=1)), data({"id": "private-id"})]:
+            self.run_guard(data(case()), b, 2)
+
+    def test_invalid_values_and_malformed_json(self):
+        for invalid in (True, False, None, -1, 0, "12", float("nan"), float("inf")):
+            self.run_guard(data(case()), data(case(times=[12, invalid, 12])), 2)
+            self.run_guard(data(case(work=invalid)), data(case()), 2)
+        for flag in ("NaN", "Infinity", "-1", "bad"):
+            self.run_guard(data(case()), data(case()), 2, "--tolerance-pct", flag)
+        for raw in ('{"cases":[],"cases": []}', "private malformed text", "[]"):
+            self.run_guard(raw, data(case()), 2)
+
+    def test_summary_counts_all_rows_including_omitted_failures(self):
+        a, b = thousand_cases()
+        opts = ("--tolerance-pct", "2")
+        full = self.run_guard(a, b, 1, *opts)
+        short = self.run_guard(a, b, 1, "--summary", *opts)
+        self.assertEqual(set(full), {"pass", "tolerance_pct", "cases"})
+        self.assertEqual(short, {
+            "view": "summary", "pass": False, "tolerance_pct": 2.0,
+            "case_count": 1000, "failed_count": 10, "regression_count": 8, "incorrect_count": 3,
+            "worst_slowdown": full["cases"][-1],
+            "first_failures": [full["cases"][i-1] for i in (1, 2, 993, 994, 995)],
+            "omitted_failure_count": 5,
+        })
+
+    def test_summary_correctness_and_precision_at_threshold(self):
+        a = data(case(times=[0.1, 0.2, 0.2, 0.3]))
+        b = data(case(times=[0.21, 0.21, 0.23, 0.23]))
+        for tolerance, expected in (("10", 0), ("9.999999999999999999", 1)):
+            opts = ("--tolerance-pct", tolerance)
+            full = self.run_guard(a, b, expected, *opts)
+            short = self.run_guard(a, b, expected, *opts, "--summary")
+            self.assertEqual(short["worst_slowdown"], full["cases"][0])
+            self.assertEqual(short["regression_count"], expected)
+            self.assertEqual(short["first_failures"], full["cases"] if expected else [])
+            self.assertEqual(short["omitted_failure_count"], 0)
+        short = self.run_guard(b, a, 0, "--summary")
+        self.assertIsNone(short["worst_slowdown"])
+        self.assertEqual(short["failed_count"], 0)
+        # A tiny exact regression can round to zero in the displayed percentage.
+        a = data(case(times=[1, 1, 1]))
+        b = a.replace("[1, 1, 1]", "[" + ",".join(["1." + "0" * 350 + "1"] * 3) + "]")
+        short = self.run_guard(a, b, 1, "--summary")
+        self.assertTrue(short["worst_slowdown"]["regression"])
+        self.assertEqual(short["worst_slowdown"]["time_increase_pct"], 0.0)
+
+    def test_summary_does_not_hide_invalid_rows_or_change_errors(self):
+        a, b = thousand_cases()
+        broken = json.loads(b)
+        broken["cases"][0]["work"] += 1  # Last case in baseline order, beyond the displayed rows.
+        for before, after, opts in (
+                (a, json.dumps(broken), ()), (data(case()), data(case(times=[1, 2])), ()),
+                (data(case()), data(case(correct=1)), ()), ("private malformed", b, ()),
+                (a, b, ("--tolerance-pct", "NaN")), (a, b, ("--bad",))):
+            full = self.run_guard(before, after, 2, *opts)
+            short = self.run_guard(before, after, 2, "--summary", *opts)
+            self.assertEqual(short, full)
+            self.assertEqual(set(full), {"pass", "error"})
+
+
+if __name__ == "__main__":
+    unittest.main()

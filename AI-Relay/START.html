@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>AI Relay · 연구 작업 인계</title>
+<style>
+:root{--green:#006c59;--ink:#183733;--muted:#516963;--line:#d6dfd9;--paper:#fff;--mint:#e5f4ec;--bg:#f5f6f2}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Malgun Gothic",system-ui,sans-serif;word-break:keep-all}
+main,header{width:min(1180px,94%);margin:auto}
+header,nav,.row,.brand,.bar,.actions,.stats{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row,.bar,.stats{justify-content:space-between}
+header{padding:22px 0 18px;border-bottom:1px solid var(--line)}
+.brand{font:bold 20px Arial;letter-spacing:-.6px}
+.brand svg{color:var(--green)}.tag{font:600 12px "Malgun Gothic";color:var(--green);padding:4px 9px;border-radius:20px;background:#e1f0e7}
+a{color:var(--green);font-weight:700;text-decoration:none}a:hover{text-decoration:underline}nav a{font-size:14px;margin-left:12px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,3vw,34px);letter-spacing:-1.6px;line-height:1.3}h2{font-size:20px;letter-spacing:-.7px}h3{font-size:16px}
+small,.muted,.sub,.hint{color:var(--muted);font-size:13px}p.sub{margin-top:6px;font-size:14px}
+.hero{margin:26px 0 20px}.actions{gap:7px}button,input,select,textarea{font:inherit;color:inherit}
+button,select{cursor:pointer;background:white;border:1px solid #bdcec6;border-radius:9px;padding:9px 14px;font-size:14px;font-weight:700}
+button:hover{background:#f2f7f4;border-color:var(--green)}button:disabled{opacity:.52;cursor:default}button.primary,button[aria-pressed=true]{color:#fff;background:var(--green);border-color:var(--green)}button.primary:hover,button[aria-pressed=true]:hover{background:#045647}
+:focus-visible{outline:3px solid #67b99f;outline-offset:2px}
+.wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:start}
+.panel{background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px;box-shadow:0 2px 4px #163e2504;min-width:0}
+.preview{position:sticky;top:14px}.caps{font:bold 12px Arial;color:var(--green);letter-spacing:1.6px}
+.choice{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.choice button{flex:1 1 auto}.choice button b{font:700 13px Arial;margin-right:4px}
+.line{margin:16px 0;border-top:1px solid #e3e9e4}
+label,.label{display:block;font-weight:700;font-size:14px;margin:14px 0 6px}label span{font-weight:400;margin-left:5px;color:var(--muted);font-size:12px}
+textarea,input{display:block;width:100%;border:1px solid #c8d5ce;border-radius:8px;line-height:1.56;padding:10px 12px;font-size:14px;background:#fcfdfb;resize:vertical;min-height:44px;overflow-wrap:anywhere}
+textarea:focus,input:focus{background:white}
+#source,#out{font-family:Consolas,"Malgun Gothic",sans-serif}
+#kind{padding:5px 9px;font-size:13px}
+.info{margin:12px 0 0;padding:11px 13px;border-radius:9px;background:#f0f5f0;color:#36594e;font-size:13px}
+strong{color:#06483a}details{margin:14px 0 2px}summary{cursor:pointer;font-weight:700;font-size:14px}details p{margin:7px 0}
+#role{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:15px 0}
+#role button{padding:9px 3px;white-space:nowrap;font-size:14px}
+.target{background:var(--mint);border-radius:10px;padding:12px 15px;font-size:13px;color:#24544a}
+.target .row{gap:4px}.target strong{font-size:19px}.target p{margin-top:4px}
+#out{height:clamp(205px,32vh,400px);margin:10px 0;background:#f8faf8;font-size:13px}
+#copy{flex:1;font-size:15px;min-height:45px}#stats{font:13px Consolas,"Malgun Gothic";color:var(--muted)}
+#status{color:var(--green);min-height:21px;font-size:13px;margin-top:6px}
+.warn{color:#935220!important}.note{border-left:3px solid #c8a344;background:#fffaf0;color:#634b1d;font-size:13px;padding:10px 13px;border-radius:0 7px 7px 0}
+.answer{background:#f7f8f6;padding:10px 13px;border-radius:8px;font-size:14px}
+footer{margin:20px auto 40px;font-size:13px;color:var(--muted)}
+[hidden]{display:none!important}
+@media(max-width:850px){.wrap{grid-template-columns:1fr}.panel{padding:16px}.preview{position:static}header{padding:15px 0}nav a{margin:0}.hero{margin:16px 0}.choice button{padding:9px 5px}.actions{gap:6px}.hero button{padding:8px 10px}.wrap{gap:12px}#out{height:300px}}
+@media(max-width:420px){.brand{font-size:18px}.tag{font-size:11px}#role button{font-size:13px}.panel{padding:13px}.actions{gap:5px}.choice button{font-size:13px}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="currentColor"/><path d="M7 11h16l-4-4m6 14H9l4 4" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="11" r="3" fill="#91e3b3"/><circle cx="24" cy="21" r="3" fill="#91e3b3"/></svg>AI Relay <span class="tag">로컬 전용</span></div>
+<nav><a href="GUIDE.html#team" target="_blank" rel="noopener">Antigravity 자동 분업 ↗</a><a href="COMPARE.html" target="_blank" rel="noopener">Plus 구독 비교표 ↗</a></nav>
+</header>
+<main>
+<div class="row hero">
+<div><h1>연구 작업 수동 인계</h1><p class="sub">자동 분업은 Antigravity의 Gemini 대화에서 <strong>/claude-team</strong>으로 시작하세요.</p></div>
+<div class="actions"><button id="sample">A 연습</button><button id="dispute">B 이견 연습</button><button id="new">새 작업</button><button id="load">카드 열기</button><input type="file" id="file" accept=".md,.txt" hidden><button id="save" class="primary">카드 저장 ↓</button></div>
+</div>
+<div id="missing" class="note">같은 폴더에 relay.js가 있어야 합니다. 압축 파일은 먼저 풀어 주세요.</div>
+<div class="wrap">
+<section class="panel">
+<div class="row"><h2>작업 카드</h2><span id="state" class="muted" aria-live="polite"></span></div>
+<div class="row"><span class="label">구독 조합</span><select id="kind" aria-label="연구 유형"><option value="code">코드 · 실험</option><option value="paper">논문 · 글쓰기</option></select></div>
+<div class="choice" id="modes"><button data-mode="A"><b>A</b> Claude + Gemini</button><button data-mode="B"><b>B</b> ChatGPT Plus 추가</button></div>
+<div class="info" id="route"></div>
+<label for="title">작업 이름 <span>저장 파일용</span></label><input id="title" placeholder="예) 실험 07 · 입력 길이별 오차">
+<label for="scope">목표와 범위 <span>허용할 변경과 금지할 행동</span></label><textarea id="scope" rows="3" placeholder="한 가지 질문, 고정할 조건, 수정 가능한 파일"></textarea>
+<label for="accept">완료 기준 <span>관측값으로 확인할 수 있게</span></label><textarea rows="2" id="accept" placeholder="무엇을 확인하면 끝나는가?"></textarea>
+<label for="source">근거 자료 <span>다른 모델에 전달해도 되는 발췌만</span></label><textarea id="source" rows="5" placeholder="입력값, 논문 표 번호와 발췌, 실험 조건, 짧은 오류 로그"></textarea>
+<label for="artifact">검토할 산출물 <span>선택 · 독립 계산만 원하면 비우기</span></label><textarea rows="3" id="artifact" placeholder="최소 변경분, 결과 표 또는 검토할 문단. 실행자의 해석은 아래에 기록하세요."></textarea>
+<div class="line"></div>
+<div class="row"><h3>작업을 멈추기 전</h3><button id="stop">인계문 요청하기 ↑</button></div>
+<p class="hint">두 칸이 비어 있으면 ‘진행 기록’에 두 제목을 포함한 인계문 전체를 붙여 넣으세요. 형식이 맞으면 두 칸으로 나눕니다.</p>
+<label for="progress">진행 기록 <span>이어서 실행 · 이견 판정에만 포함</span></label><textarea rows="4" id="progress" placeholder="시각, 담당자와 상태, 버전, 확인한 사실과 근거, 실패한 시도와 이유, 미확인 가설 또는 이견"></textarea>
+<label for="next">다음 한 단계</label><textarea rows="2" id="next" placeholder="명령 한 줄 또는 행동 하나와 예상 결과"></textarea>
+<label for="private">로컬 메모 <span>카드 파일에만 저장 · 프롬프트에서 제외</span></label><textarea rows="2" id="private" placeholder="내 메모, 경로, 한도 기록. 비밀번호와 키는 적지 마세요."></textarea>
+<div class="row" style="margin-top:14px"><small>자동 저장 없음 · Markdown 파일로 보관</small><button class="primary" id="save2">카드 저장 ↓</button></div>
+</section>
+<aside class="panel preview" id="preview">
+<div class="row"><h2>전달할 프롬프트</h2><span class="caps">PREVIEW</span></div>
+<div id="role"></div>
+<div class="target"><div class="row"><strong id="target"></strong><span id="dest"></span></div><p id="tip"></p></div>
+<div class="stats" style="margin-top:12px"><small id="included"></small><span id="stats"></span></div>
+<textarea id="out" aria-label="프롬프트 미리 보기" readonly spellcheck="false"></textarea>
+<div class="actions"><button class="primary" id="copy">프롬프트 복사</button><button id="export">TXT 저장 ↓</button></div>
+<div id="status" role="status"></div>
+<p class="note">외부 전송은 직접 합니다. 위 내용을 확인한 뒤 붙여 넣으세요. 전체 카드에는 로컬 메모도 들어갑니다.</p>
+<details id="practice"><summary>첫 연습 순서와 정답</summary>
+<p>① A 연습에서 실행을 복사해 Claude에 붙여 넣으세요. ② 독립 검증을 선택해 Gemini 새 대화에 건네세요. 서로의 답은 가립니다. ③ B 이견 연습에서 가상의 두 주장을 ChatGPT에 건네세요. 실제 작업은 의견이 갈릴 때만 이 단계를 씁니다.</p>
+<p class="answer">짧은 조건은 처리량 +50.0%, 전체 시간 33.3% 감소입니다. 긴 조건은 둘 다 0.0%입니다. 전체 조건에서 빨라졌다고 쓸 수 없습니다.</p>
+</details>
+</aside>
+</div>
+<footer>이 페이지는 AI에 접속하거나 계정 한도를 조회하지 않습니다. 계산과 프롬프트 구성은 이 기기에서 이뤄집니다.</footer>
+</main>
+<script src="relay.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let mode='A',role='run',dirty=false;
+const inputs=['title','kind',...Object.keys(Relay.fields)];
+const getTask=()=>({mode,...Object.fromEntries(inputs.map(k=>[k,$(k).value]))});
+const setStatus=(s,warn=false)=>{$('status').textContent=s;$('status').classList.toggle('warn',warn)};
+function modified(changed=true,txt='변경됨 · 저장 필요'){
+  dirty=changed;$('state').textContent=txt;$('state').classList.toggle('warn',changed);
+}
+function render(){
+  const t=getTask(),worker=Relay.route(t,'run'),review=Relay.route(t,'review');
+  $('route').textContent=worker+' 실행 → '+review+' 독립 검증. '+(mode==='A'?'작은 수정은 실행과 로컬 검사로 끝냅니다.':'복잡한 설계, 한도 중단 또는 의견 충돌에만 ChatGPT를 투입합니다.');
+  for(const btn of document.querySelectorAll('[data-mode]')) btn.setAttribute('aria-pressed',String(btn.dataset.mode===mode));
+  for(const btn of document.querySelectorAll('[data-role]')) btn.setAttribute('aria-pressed',String(btn.dataset.role===role));
+  $('target').textContent=Relay.route(t,role);
+  $('dest').textContent=role==='checkpoint'?'작업 중단 직전':role==='review'?'새 대화 · 읽기 전용 요청':'추천 담당자';
+  $('tip').textContent=({
+    run:'먼저 한 명만 실행합니다. 웹 대화에는 로컬 파일의 필요한 부분을 직접 넣으세요.',
+    review:'진행 기록과 다음 단계는 제외했습니다. 새 대화에 원자료부터 전달하세요.',
+    plan:'비싼 실험이나 완료 기준이 모호할 때만 사용하세요. 채택한 기준은 카드에 반영합니다.',
+    checkpoint:'현재 실행자에게 이 요청만 보낸 뒤 답을 카드의 두 칸에 옮겨 저장하세요.',
+    resume:'원래 담당자가 멈췄는지 확인하세요. 인수자가 실행하면 별도 검토자를 다시 정합니다.',
+    judge:'진행 기록에 두 주장과 근거를 넣으세요. 최종 판단은 둘을 구분할 관측값으로 합니다.'
+  })[role];
+  $('included').textContent=Relay.include[role].filter(k=>t[k].trim()).map(k=>Relay.fields[k]).join(' · ') || '역할 지시만';
+  let text='';
+  try{ Relay.markdown(t);text=Relay.prompt(t,role);setStatus(text.length>4000?'4,000자를 넘었습니다. 핵심 근거만 남길 수 있는지 확인하세요.':'',text.length>4000) }
+  catch(e){setStatus(e.message,true)}
+  $('out').value=text;$('out').scrollTop=0;
+  $('stats').textContent=text.length.toLocaleString('ko-KR')+'자';
+  $('copy').disabled=$('export').disabled=!text;
+}
+function fill(t,label){
+  for(const k of inputs) $(k).value=t[k];
+  mode=t.mode;role='run';modified(false,label);render();$('practice').open=false;
+}
+function confirmClear(){return !dirty||confirm('저장하지 않은 내용을 지우고 다른 카드를 여시겠습니까?')}
+function name(){
+  const base=($('title').value.trim()||'새 작업').replace(/[^\p{L}\p{N}_.-]+/gu,'-').slice(0,55);
+  const date=new Date();return 'TASK-'+base+'-'+new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,19).replace(/[-:]/g,'');
+}
+function download(filename,value){
+  const url=URL.createObjectURL(new Blob([value],{type:'text/plain;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),20000);
+}
+function save(){
+  try{download(name()+'.md',Relay.markdown(getTask()));modified(false,'다운로드 요청 · 저장 위치 확인');}
+  catch(e){alert(e.message)}
+}
+for(const [key,title] of Object.entries(Relay.labels)){
+  const b=document.createElement('button');b.dataset.role=key;b.textContent=title;b.onclick=()=>{role=key;render()};$('role').append(b);
+}
+for(const b of document.querySelectorAll('[data-mode]')) b.onclick=()=>{if(mode!==b.dataset.mode){mode=b.dataset.mode;modified();render()}};
+for(const key of inputs) $(key).addEventListener('input',()=>{modified();render()});
+$('progress').addEventListener('paste',e=>{
+  if($('progress').value.trim()||$('next').value.trim()||!e.clipboardData)return;
+  const result=Relay.handoff(e.clipboardData.getData('text/plain'));if(!result)return;
+  e.preventDefault();$('progress').value=result.progress;$('next').value=result.next;
+  modified();role='resume';render();setStatus('인계문을 두 칸에 나눴습니다. 내용을 확인하고 카드를 저장하세요.');
+});
+$('stop').onclick=()=>{role='checkpoint';render();$('preview').scrollIntoView({block:'start'});$('copy').focus({preventScroll:true})};
+$('new').onclick=()=>{if(confirmClear()){fill({...Relay.blank(),mode,kind:$('kind').value},'빈 카드');$('title').focus()}};
+$('sample').onclick=()=>{if(confirmClear())fill(Relay.sample(),'가상 데이터 · 연습용')};
+$('dispute').onclick=()=>{if(confirmClear()){fill(Relay.dispute(),'가상의 이견 · 연습용');role='judge';render()}};
+$('save').onclick=$('save2').onclick=save;
+$('load').onclick=()=>{$('file').value='';$('file').click()};
+$('file').onchange=async()=>{
+  const f=$('file').files[0];if(!f)return;
+  try{
+    if(f.size>2*1024*1024)throw Error('카드는 2MB 이내로 준비해 주세요. 긴 로그는 별도 파일로 보관하세요.');
+    const t=Relay.parse(await f.text());if(confirmClear())fill(t,'불러온 카드');
+  } catch(e){alert(e.message)}
+};
+$('export').onclick=()=>download(name()+'-'+role+'.txt',$('out').value+'\n');
+$('copy').onclick=async()=>{
+  const value=$('out').value;
+  try{await navigator.clipboard.writeText(value);if(value===$('out').value)setStatus('복사했습니다. 대상 대화에 붙여 넣으세요.')}
+  catch{ $('out').focus();$('out').select();setStatus('복사 권한이 없습니다. 선택된 내용을 Ctrl+C로 복사하세요.',true) }
+};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+fill(Relay.sample(),'가상 데이터 · 연습용');$('missing').hidden=true;
+</script>
+</body>
+</html>

@@ -1,0 +1,1667 @@
+{
+  "effort-56-low": {
+    "stage": "effort",
+    "model": "56",
+    "effort": "low",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 11.6,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 1240,
+      "cache_read": 1838,
+      "cache_write": 1644
+    }
+  },
+  "effort-56-medium": {
+    "stage": "effort",
+    "model": "56",
+    "effort": "medium",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 10.9,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 1153,
+      "cache_read": 3051,
+      "cache_write": 430
+    }
+  },
+  "effort-56-high": {
+    "stage": "effort",
+    "model": "56",
+    "effort": "high",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 13.9,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 1524,
+      "cache_read": 3051,
+      "cache_write": 429
+    }
+  },
+  "effort-56-xhigh": {
+    "stage": "effort",
+    "model": "56",
+    "effort": "xhigh",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 13.3,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 1560,
+      "cache_read": 3051,
+      "cache_write": 430
+    }
+  },
+  "effort-56-max": {
+    "stage": "effort",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 28.3,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.09629161,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 3817,
+      "cache_read": 3051,
+      "cache_write": 428
+    }
+  },
+  "main-solve-56": {
+    "stage": "solve",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "2c7eea1dcdc40b99c7670651b5fcaf8575653a1cda3b36697f442d8d38de0a2a",
+    "seconds": 119.8,
+    "split": "main",
+    "answers": {
+      "q1": [
+        -28.222222,
+        5.16,
+        0.0625,
+        0
+      ],
+      "q2": [
+        0.09,
+        0.03,
+        0.11,
+        0.11,
+        3
+      ],
+      "q3": [
+        2.346087,
+        0.498505,
+        1.369017,
+        1
+      ],
+      "q4": [
+        20.085506,
+        53.866268,
+        6.455083,
+        0
+      ],
+      "q5": [
+        6,
+        8,
+        38,
+        4,
+        105
+      ],
+      "q6": [
+        150,
+        2365,
+        422.832981,
+        15,
+        1
+      ],
+      "q7": [
+        0.1,
+        0.325,
+        -999,
+        1,
+        0
+      ],
+      "q8": [
+        0.469444,
+        0.166667,
+        0.622222,
+        4
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 17672,
+      "cache_read": 649,
+      "cache_write": 3591
+    }
+  },
+  "holdout-solve-56": {
+    "stage": "solve",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "60f51186c182b12aff454d3e6c16b7cb4434c4d10671ae1b56ccd62a61fedc05",
+    "seconds": 55.6,
+    "split": "holdout",
+    "answers": {
+      "q1": [
+        0.293473,
+        1.231725,
+        0.112121,
+        0.56567
+      ],
+      "q2": [
+        6,
+        4.3125,
+        5,
+        1.366667,
+        0.562946
+      ],
+      "q3": [
+        4,
+        34.55153,
+        34.891298,
+        3
+      ],
+      "q4": [
+        1.1,
+        2.85,
+        7.65,
+        0,
+        2.5
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 7994,
+      "cache_read": 1838,
+      "cache_write": 1574
+    }
+  },
+  "review-56": {
+    "stage": "review",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "8c1a124b4ae6c4ad3600093de1eff190653e593633b2886cdccedacb237b89bb",
+    "seconds": 28.5,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 3847,
+      "cache_read": 1838,
+      "cache_write": 1945
+    }
+  },
+  "effort-55-low": {
+    "stage": "effort",
+    "model": "55",
+    "effort": "low",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 18.7,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 1759,
+      "cache_read": 1711,
+      "cache_write": 1639
+    }
+  },
+  "effort-55-medium": {
+    "stage": "effort",
+    "model": "55",
+    "effort": "medium",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 20.9,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 2094,
+      "cache_read": 2920,
+      "cache_write": 431
+    }
+  },
+  "effort-55-high": {
+    "stage": "effort",
+    "model": "55",
+    "effort": "high",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 29.7,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 3058,
+      "cache_read": 2920,
+      "cache_write": 430
+    }
+  },
+  "effort-55-xhigh": {
+    "stage": "effort",
+    "model": "55",
+    "effort": "xhigh",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 31.3,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.09629161,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 3501,
+      "cache_read": 2920,
+      "cache_write": 429
+    }
+  },
+  "effort-55-max": {
+    "stage": "effort",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 87.6,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.09629161,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 10823,
+      "cache_read": 2920,
+      "cache_write": 428
+    }
+  },
+  "main-solve-55": {
+    "stage": "solve",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": null,
+    "status": "TimeoutExpired",
+    "prompt_sha256": "2c7eea1dcdc40b99c7670651b5fcaf8575653a1cda3b36697f442d8d38de0a2a",
+    "seconds": 720.0,
+    "split": "main"
+  },
+  "holdout-solve-55": {
+    "stage": "solve",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "60f51186c182b12aff454d3e6c16b7cb4434c4d10671ae1b56ccd62a61fedc05",
+    "seconds": 179.3,
+    "split": "holdout",
+    "answers": {
+      "q1": [
+        0.2934733,
+        1.2317247,
+        0.1121214,
+        0.5656703
+      ],
+      "q2": [
+        6,
+        4.3125,
+        5,
+        1.3666667,
+        0.562946
+      ],
+      "q3": [
+        4,
+        34.5515296,
+        34.8912979,
+        3
+      ],
+      "q4": [
+        1.1,
+        2.85,
+        7.65,
+        0,
+        2.5
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 23363,
+      "cache_read": 1711,
+      "cache_write": 1570
+    }
+  },
+  "review-55": {
+    "stage": "review",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "8c1a124b4ae6c4ad3600093de1eff190653e593633b2886cdccedacb237b89bb",
+    "seconds": 83.2,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 10287,
+      "cache_read": 1711,
+      "cache_write": 1941
+    }
+  },
+  "effort-N-low": {
+    "stage": "effort",
+    "model": "N",
+    "effort": "low",
+    "requested": "gemini-4-neon-low",
+    "observed": "gemini-4-neon-low",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 50.9,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.096292,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.767773,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22877,
+      "output_tokens": 8180,
+      "thinking_tokens": 8082,
+      "cache_read_tokens": 0,
+      "total_tokens": 31057
+    }
+  },
+  "effort-N-medium": {
+    "stage": "effort",
+    "model": "N",
+    "effort": "medium",
+    "requested": "gemini-4-neon-medium",
+    "observed": "gemini-4-neon-medium",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 80.8,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22872,
+      "output_tokens": 14766,
+      "thinking_tokens": 14644,
+      "cache_read_tokens": 0,
+      "total_tokens": 37638
+    }
+  },
+  "effort-N-high": {
+    "stage": "effort",
+    "model": "N",
+    "effort": "high",
+    "requested": "gemini-4-neon-high",
+    "observed": "gemini-4-neon-high",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 134.2,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.09629161,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22871,
+      "output_tokens": 25168,
+      "thinking_tokens": 25039,
+      "cache_read_tokens": 0,
+      "total_tokens": 48039
+    }
+  },
+  "effort-N-xhigh": {
+    "stage": "effort",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 233.7,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.09629161,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22871,
+      "output_tokens": 43431,
+      "thinking_tokens": 43291,
+      "cache_read_tokens": 0,
+      "total_tokens": 66302
+    }
+  },
+  "main-solve-N": {
+    "stage": "solve",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "2c7eea1dcdc40b99c7670651b5fcaf8575653a1cda3b36697f442d8d38de0a2a",
+    "seconds": 586.0,
+    "split": "main",
+    "answers": {
+      "q1": [
+        -28.222222,
+        5.16,
+        0.0625,
+        0
+      ],
+      "q2": [
+        0.09,
+        0.03,
+        0.11,
+        0.11,
+        3
+      ],
+      "q3": [
+        2.346087,
+        0.498505,
+        1.369017,
+        1
+      ],
+      "q4": [
+        20.085506,
+        53.866268,
+        6.455083,
+        0
+      ],
+      "q5": [
+        6,
+        8,
+        38,
+        4,
+        105
+      ],
+      "q6": [
+        150,
+        2365,
+        422.832981,
+        15,
+        1
+      ],
+      "q7": [
+        0.1,
+        0.325,
+        -999,
+        1,
+        0
+      ],
+      "q8": [
+        0.469444,
+        0.166667,
+        0.622222,
+        4
+      ]
+    },
+    "tokens": {
+      "input_tokens": 23576,
+      "output_tokens": 113555,
+      "thinking_tokens": 113337,
+      "cache_read_tokens": 0,
+      "total_tokens": 137131
+    }
+  },
+  "holdout-solve-N": {
+    "stage": "solve",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "60f51186c182b12aff454d3e6c16b7cb4434c4d10671ae1b56ccd62a61fedc05",
+    "seconds": 283.5,
+    "split": "holdout",
+    "answers": {
+      "q1": [
+        0.2934733,
+        1.2317247,
+        0.1121214,
+        0.5656703
+      ],
+      "q2": [
+        6,
+        4.3125,
+        5,
+        1.3666667,
+        0.562946
+      ],
+      "q3": [
+        4,
+        34.5515296,
+        34.8912979,
+        3
+      ],
+      "q4": [
+        1.1,
+        2.85,
+        7.65,
+        0,
+        2.5
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22849,
+      "output_tokens": 55999,
+      "thinking_tokens": 55848,
+      "cache_read_tokens": 0,
+      "total_tokens": 78848
+    }
+  },
+  "review-N": {
+    "stage": "review",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "8c1a124b4ae6c4ad3600093de1eff190653e593633b2886cdccedacb237b89bb",
+    "seconds": 175.1,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 23207,
+      "output_tokens": 32526,
+      "thinking_tokens": 32426,
+      "cache_read_tokens": 0,
+      "total_tokens": 55733
+    }
+  },
+  "effort-C-low": {
+    "stage": "effort",
+    "model": "C",
+    "effort": "low",
+    "requested": "gemini-4-carbon-low",
+    "observed": "gemini-4-carbon-low",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 10.3,
+    "answers": {
+      "q1": [
+        27,
+        48669440,
+        56,
+        17
+      ],
+      "q2": [
+        26,
+        75,
+        16,
+        3,
+        4
+      ],
+      "q3": [
+        0.0,
+        0.09375,
+        -0.2125,
+        0.09427,
+        1.0,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0724,
+        0.803867,
+        0.38869,
+        1
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22871,
+      "output_tokens": 111,
+      "thinking_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 22982
+    }
+  },
+  "effort-C-medium": {
+    "stage": "effort",
+    "model": "C",
+    "effort": "medium",
+    "requested": "gemini-4-carbon-medium",
+    "observed": "gemini-4-carbon-medium",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 105.4,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.096292,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.767773,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22876,
+      "output_tokens": 11555,
+      "thinking_tokens": 11452,
+      "cache_read_tokens": 0,
+      "total_tokens": 34431
+    }
+  },
+  "effort-C-high": {
+    "stage": "effort",
+    "model": "C",
+    "effort": "high",
+    "requested": "gemini-4-carbon-high",
+    "observed": "gemini-4-carbon-high",
+    "status": "ok",
+    "prompt_sha256": "a4746d83f7df17a4b81e4ab6004877c9a82488d9658126f5035c6aab838b8c79",
+    "seconds": 375.4,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.09629161,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22871,
+      "output_tokens": 43990,
+      "thinking_tokens": 43883,
+      "cache_read_tokens": 0,
+      "total_tokens": 66861
+    }
+  },
+  "main-solve-C": {
+    "stage": "solve",
+    "model": "C",
+    "effort": "high",
+    "requested": "gemini-4-carbon-high",
+    "observed": "gemini-4-carbon-high",
+    "status": "gemini_error",
+    "prompt_sha256": "2c7eea1dcdc40b99c7670651b5fcaf8575653a1cda3b36697f442d8d38de0a2a",
+    "seconds": 666.1,
+    "split": "main",
+    "tokens": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 0
+    }
+  },
+  "holdout-solve-C": {
+    "stage": "solve",
+    "model": "C",
+    "effort": "high",
+    "requested": "gemini-4-carbon-high",
+    "observed": "gemini-4-carbon-high",
+    "status": "ok",
+    "prompt_sha256": "60f51186c182b12aff454d3e6c16b7cb4434c4d10671ae1b56ccd62a61fedc05",
+    "seconds": 433.0,
+    "split": "holdout",
+    "answers": {
+      "q1": [
+        0.293473,
+        1.231725,
+        0.112121,
+        0.5656703
+      ],
+      "q2": [
+        6,
+        4.3125,
+        5,
+        1.366667,
+        0.562946
+      ],
+      "q3": [
+        4,
+        34.55153,
+        34.891298,
+        3
+      ],
+      "q4": [
+        1.1,
+        2.85,
+        7.65,
+        0,
+        2.5
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22836,
+      "output_tokens": 55200,
+      "thinking_tokens": 55078,
+      "cache_read_tokens": 0,
+      "total_tokens": 78036
+    }
+  },
+  "review-C": {
+    "stage": "review",
+    "model": "C",
+    "effort": "high",
+    "requested": "gemini-4-carbon-high",
+    "observed": "gemini-4-carbon-high",
+    "status": "ok",
+    "prompt_sha256": "2d5e71a258e860df30697b0bc9e3d03f1b9ea7b3327e2cf52a04968f11a2ca8c",
+    "seconds": 259.3,
+    "answers": {
+      "q1": [
+        26,
+        47716864,
+        33,
+        29
+      ],
+      "q2": [
+        26,
+        81,
+        15,
+        5,
+        4
+      ],
+      "q3": [
+        0,
+        -0.20625,
+        0.0962916,
+        1,
+        0
+      ],
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 23212,
+      "output_tokens": 31330,
+      "thinking_tokens": 31230,
+      "cache_read_tokens": 0,
+      "total_tokens": 54542
+    }
+  },
+  "grid-55-264a39ea0195": {
+    "stage": "grid",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "264a39ea0195a9f21dd335f6dc58cf910559a8d8e3ae066b72115b68e6991227",
+    "seconds": 9.9,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 904,
+      "cache_read": 1711,
+      "cache_write": 966
+    }
+  },
+  "grid-55-aa0a3762cfd1": {
+    "stage": "grid",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "aa0a3762cfd1f8b3963c8df897fe1e9e2c1c02801dfefba76ad7d9f2e16b030d",
+    "seconds": 11.0,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 990,
+      "cache_read": 1711,
+      "cache_write": 918
+    }
+  },
+  "grid-55-b535c07fca7e": {
+    "stage": "grid",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "b535c07fca7efb3ae6b7397a539a631ac5da5eea5569316e63f617e2e024f519",
+    "seconds": 14.4,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.767773,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 1284,
+      "cache_read": 1711,
+      "cache_write": 942
+    }
+  },
+  "grid-55-b546c8668e25": {
+    "stage": "grid",
+    "model": "55",
+    "effort": "max",
+    "requested": "claude-opus-5-5",
+    "observed": "claude-opus-5-5",
+    "status": "ok",
+    "prompt_sha256": "b546c8668e25d7e7b8531ee7622153ab68604a0b18cecb2fb23468e6df18e7a7",
+    "seconds": 14.4,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 1231,
+      "cache_read": 1711,
+      "cache_write": 944
+    }
+  },
+  "grid-56-264a39ea0195": {
+    "stage": "grid",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "264a39ea0195a9f21dd335f6dc58cf910559a8d8e3ae066b72115b68e6991227",
+    "seconds": 6.4,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 548,
+      "cache_read": 1838,
+      "cache_write": 971
+    }
+  },
+  "grid-56-aa0a3762cfd1": {
+    "stage": "grid",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "aa0a3762cfd1f8b3963c8df897fe1e9e2c1c02801dfefba76ad7d9f2e16b030d",
+    "seconds": 5.6,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 434,
+      "cache_read": 1838,
+      "cache_write": 923
+    }
+  },
+  "grid-56-b535c07fca7e": {
+    "stage": "grid",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "b535c07fca7efb3ae6b7397a539a631ac5da5eea5569316e63f617e2e024f519",
+    "seconds": 6.0,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 519,
+      "cache_read": 1838,
+      "cache_write": 947
+    }
+  },
+  "grid-56-b546c8668e25": {
+    "stage": "grid",
+    "model": "56",
+    "effort": "max",
+    "requested": "claude-opus-5-6",
+    "observed": "claude-opus-5-6",
+    "status": "ok",
+    "prompt_sha256": "b546c8668e25d7e7b8531ee7622153ab68604a0b18cecb2fb23468e6df18e7a7",
+    "seconds": 6.6,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input": 2,
+      "output": 452,
+      "cache_read": 1838,
+      "cache_write": 946
+    }
+  },
+  "grid-C-aa0a3762cfd1": {
+    "stage": "grid",
+    "model": "C",
+    "effort": "high",
+    "requested": "gemini-4-carbon-high",
+    "observed": "gemini-4-carbon-high",
+    "status": "ok",
+    "prompt_sha256": "aa0a3762cfd1f8b3963c8df897fe1e9e2c1c02801dfefba76ad7d9f2e16b030d",
+    "seconds": 138.9,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22371,
+      "output_tokens": 15902,
+      "thinking_tokens": 15858,
+      "cache_read_tokens": 0,
+      "total_tokens": 38273
+    }
+  },
+  "grid-C-b546c8668e25": {
+    "stage": "grid",
+    "model": "C",
+    "effort": "high",
+    "requested": "gemini-4-carbon-high",
+    "observed": "gemini-4-carbon-high",
+    "status": "ok",
+    "prompt_sha256": "b546c8668e25d7e7b8531ee7622153ab68604a0b18cecb2fb23468e6df18e7a7",
+    "seconds": 114.7,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22411,
+      "output_tokens": 11679,
+      "thinking_tokens": 11635,
+      "cache_read_tokens": 0,
+      "total_tokens": 34090
+    }
+  },
+  "grid-N-264a39ea0195": {
+    "stage": "grid",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "264a39ea0195a9f21dd335f6dc58cf910559a8d8e3ae066b72115b68e6991227",
+    "seconds": 98.7,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22438,
+      "output_tokens": 16899,
+      "thinking_tokens": 16855,
+      "cache_read_tokens": 0,
+      "total_tokens": 39337
+    }
+  },
+  "grid-N-aa0a3762cfd1": {
+    "stage": "grid",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "aa0a3762cfd1f8b3963c8df897fe1e9e2c1c02801dfefba76ad7d9f2e16b030d",
+    "seconds": 78.3,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 2387,
+      "output_tokens": 13806,
+      "thinking_tokens": 13759,
+      "cache_read_tokens": 19992,
+      "total_tokens": 16193
+    }
+  },
+  "grid-N-b535c07fca7e": {
+    "stage": "grid",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "b535c07fca7efb3ae6b7397a539a631ac5da5eea5569316e63f617e2e024f519",
+    "seconds": 170.9,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.76777251,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 22401,
+      "output_tokens": 30910,
+      "thinking_tokens": 30868,
+      "cache_read_tokens": 0,
+      "total_tokens": 53311
+    }
+  },
+  "grid-N-b546c8668e25": {
+    "stage": "grid",
+    "model": "N",
+    "effort": "xhigh",
+    "requested": "gemini-4-neon-xhigh",
+    "observed": "gemini-4-neon-xhigh",
+    "status": "ok",
+    "prompt_sha256": "b546c8668e25d7e7b8531ee7622153ab68604a0b18cecb2fb23468e6df18e7a7",
+    "seconds": 67.5,
+    "answers": {
+      "q4": [
+        0.16,
+        0.0844,
+        0.7677725118,
+        0.4375,
+        0
+      ]
+    },
+    "tokens": {
+      "input_tokens": 2415,
+      "output_tokens": 11397,
+      "thinking_tokens": 11353,
+      "cache_read_tokens": 19991,
+      "total_tokens": 13812
+    }
+  }
+}

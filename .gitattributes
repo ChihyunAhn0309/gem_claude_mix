@@ -1,0 +1,6 @@
+# Distribution integrity covers the exact payload bytes on every host.
+AI-Relay/** -text
+*.vsix binary
+*.sh text eol=lf
+/INSTALL-WINDOWS.cmd text eol=crlf
+/SHA256SUMS text eol=lf

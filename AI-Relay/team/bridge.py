@@ -1,0 +1,546 @@
+"""Local Antigravity MCP adapter for one bounded batch of Claude Code agents.
+Python 3.11+, stdlib only. No credentials or research text in the run ledger.
+"""
+import concurrent.futures
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parent
+if __package__:
+    from .levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
+else:
+    # MCP uses python -I. Import the adjacent trusted module, never the project CWD.
+    sys.path.insert(0,str(ROOT))
+    from levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
+def _installed(candidates):
+    return next((p for p in candidates if p.is_file()),candidates[0])
+
+HOME = Path.home()
+if os.name == "nt":
+    CLAUDE = HOME / ".local" / "bin" / "claude.exe"
+    AGY = _installed([HOME / ".gemini/bin/agy.exe",
+                      Path(os.environ.get("LOCALAPPDATA", HOME / "AppData/Local")) / "agy/bin/agy.exe"])
+else:
+    CLAUDE = _installed([p / "claude" for p in (HOME/".local/bin",Path("/usr/local/bin"),Path("/usr/bin"))])
+    AGY = _installed([p / "agy" for p in (HOME/".local/bin",HOME/".gemini/bin",Path("/usr/local/bin"),Path("/usr/bin"))])
+LEDGER = Path(os.environ.get("LOCALAPPDATA", HOME / ".local/state")) / "AI-Relay" / "runs"
+ACCOUNT_DIRS = {"A":Path.home()/".claude", "B":Path.home()/".claude-2"}
+ACCOUNT_PLANS = {"A":{"team"}, "B":{"pro","max","ultra"}}
+AGENTS = ROOT / "agents.json"
+ROLES = tuple(json.loads(AGENTS.read_text(encoding="utf8")))
+BATCH = r"[a-zA-Z0-9_-]{3,64}"
+SECRET = re.compile(
+    r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|sk-[a-zA-Z0-9_-]{18,}|gh[pousr]_\w{20,}"
+    r"|github_pat_\w{18,}|AIza[\w-]{30,}|AKIA[A-Z0-9]{16}|\bbearer\s+[\w.+/=-]{8,}"
+    r"""|(?:api[_-]?key|password|access[_-]?token|authorization|client_secret)["']?\s*[:=]\s*["']?\S{6,}""", re.I)
+TOOL = {
+    "name":"delegate",
+    "description":"Only for explicit team requests. check = login metadata, preview = local plan, run = one Claude batch. Specify accounts. dual is public/synthetic only, A handles analyst/builder/optimizer, B handles critic/tester with a standalone task of <=900 chars and NO context. dual L3-5 needs both. A or B alone allows one job. Unverified proposals only. No secrets or retries.",
+    "inputSchema":{"type":"object","additionalProperties":False,"required":["action"],"properties":{
+        "action":{"type":"string","enum":["check","preview","run"]},
+        "accounts":{"type":"string","enum":["dual","A","B"],"description":"Fixed for the request. A Team, B personal, dual public or synthetic only."},
+        "level":{"type":"integer","enum":list(PROFILES),"default":DEFAULT_LEVEL,
+                 "description":"1 quick, 2 standard, 3 deep, 4 precision (Claude xhigh), 5 highest priority (Claude max, default)"},
+        "lead":{"type":"string","enum":["neon","carbon"]},
+        "opus":{"type":"string","enum":["mixed","56","55"],"description":"Only on explicit model selection. Never change to evade a restriction."},
+        "claude_effort":{"type":"string","enum":["low","medium","high","xhigh","max"]},
+        "panel":{"type":"boolean","description":"Extra Gemini reviewer only in dual L4 or L5 when requested, requires peer_task for run."},
+        "peer_task":{"type":"string","maxLength":900,"description":"One independent public/synthetic question for the second Gemini in panel mode, separate from jobs."},
+        "batch":{"type":"string","description":"Required for run. Unique 3-64 ASCII letters, digits, - or _."},
+        "jobs":{"type":"array","minItems":1,"maxItems":2,"items":{
+            "type":"object","additionalProperties":False,"required":["role","task"],
+            "properties":{"role":{"type":"string","enum":list(ROLES)},
+                          "task":{"type":"string","maxLength":1800},
+                          "context":{"type":"string","maxLength":10000}}}}}}
+}
+
+def invoke(args, cwd, env, seconds, data=""):
+    return subprocess.run([str(x) for x in args], input=data.encode("utf8"),
+        capture_output=True, cwd=cwd, env=env, timeout=seconds, shell=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+def clean_env():
+    # Do not inherit API keys, third-party routes, plugin variables or a parent CLI session.
+    keep = {"SYSTEMROOT","WINDIR","USERPROFILE","APPDATA","LOCALAPPDATA","PATH",
+            "PATHEXT","COMSPEC","TEMP","TMP","HOME","HOMEDRIVE","HOMEPATH",
+            "PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMDATA","PROCESSOR_ARCHITECTURE",
+              "USERNAME","LANG","USERDOMAIN","SYSTEMDRIVE","USER","LOGNAME",
+              "LC_ALL","LC_CTYPE","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS"}
+    env = {k:v for k,v in os.environ.items() if k.upper() in keep}
+    env.update(CLAUDE_CODE_DISABLE_ULTRATHINK="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
+               CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", CLAUDE_CODE_MAX_RETRIES="0",
+               DISABLE_AUTOUPDATER="1")
+    return env
+
+def account_env(account):
+    """Construct a fresh child environment. Never mutate parent/global authentication."""
+    if account not in ACCOUNT_DIRS:
+        raise ValueError("unknown account")
+    env=clean_env()
+    # Keep native ~/.claude.json discovery in the default login. Setting an explicit
+    # override even to ~/.claude can change the CLI's account metadata location.
+    if account=="B":
+        env["CLAUDE_CONFIG_DIR"]=str(ACCOUNT_DIRS["B"])
+    return env
+
+def _identity(account):
+    """Return transient identity for comparison. Never publish CLI account JSON."""
+    if not CLAUDE.is_file():
+        return "cli_missing",None,None
+    try:
+        expected=ACCOUNT_DIRS[account]
+        if not expected.exists():
+            return "login_required",None,None
+        if (not expected.is_dir() or expected.is_symlink() or
+            getattr(expected.lstat(),"st_file_attributes",0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return "unsafe_profile",None,None
+        with tempfile.TemporaryDirectory(prefix="relay-auth-") as folder:
+            proc=invoke([CLAUDE,"--restricted","auth","status","--json"],folder,account_env(account),15)
+        info=json.loads(proc.stdout)
+        if info.get("loggedIn") is not True:
+            return "login_required",None,None
+        plan=str(info.get("subscriptionType","")).lower()
+        if (proc.returncode or info.get("authMethod")!="claude.ai" or
+            info.get("apiProvider")!="firstParty" or plan not in ACCOUNT_PLANS[account]):
+            return "subscription_not_confirmed",None,None
+        actual=info.get("configDirectory")
+        if not isinstance(actual,str) or not Path(actual).is_absolute() or Path(actual)!=expected:
+            return "profile_mismatch",None,None
+        email=info.get("email")
+        if not isinstance(email,str) or not email.strip():
+            return "identity_unconfirmed",None,None
+        return "ready",plan,email.strip().casefold()
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        return "auth_check_failed",None,None
+
+def account_check(accounts):
+    if accounts not in ("dual","A","B"):
+        raise ValueError("unknown account mode")
+    selected=("A","B") if accounts=="dual" else (accounts,)
+    checks={account:_identity(account) for account in selected}
+    public={k:{"status":state,"plan":plan} for k,(state,plan,_) in checks.items()}
+    state=next((s for s,_,_ in checks.values() if s!="ready"),"ready")
+    if state=="ready" and len(selected)==2:
+        if not all(row[2] for row in checks.values()):
+            state="identity_unconfirmed"
+        elif checks["A"][2]==checks["B"][2]:
+            state="duplicate_account"
+    return {"status":state,"profiles":public,"distinct":state=="ready" if len(selected)==2 else None}
+
+def status(account="A"):
+    return account_check(account)["status"]
+
+def interactive_login(account="A"):
+    """Explicit local login only. Never registered as an MCP action."""
+    if account not in ACCOUNT_DIRS:
+        raise ValueError("login requires A or B")
+    current=status(account)
+    if current=="login_required":
+        try:
+            with tempfile.TemporaryDirectory(prefix="relay-login-") as folder:
+                subprocess.run([str(CLAUDE),"auth","login","--claudeai"],cwd=folder,
+                               env=account_env(account),check=False,shell=False)
+            current=status(account)
+        except (OSError,KeyboardInterrupt):
+            current="login_interrupted"
+    print("Claude Code",account,current)
+    return 0 if current=="ready" else 1
+
+OPTIONS={"level","accounts","lead","opus","claude_effort","panel"}
+
+def profile(args):
+    level=args.get("level",DEFAULT_LEVEL)
+    lock=os.environ.get("AI_RELAY_LEVEL")
+    if lock is not None:
+        if lock not in {str(n) for n in PROFILES}:
+            raise ValueError("invalid session level")
+        # MCP clients can serialize the same locked level as 5, 5.0 or "5".
+        # Only accept representations of the exact launcher choice. Never accept bool.
+        if "level" in args and not ((type(level) in (int,float) and level==int(lock))
+                                    or (type(level) is str and level==lock)):
+            raise ValueError("requested level conflicts with session")
+        level=int(lock)
+    scope=os.environ.get("AI_RELAY_ACCOUNTS")
+    if scope is not None and args.get("accounts",scope)!=scope:
+        raise ValueError("accounts conflict with session")
+    if args.get("action")=="run" and "accounts" not in args and scope is None:
+        raise ValueError("specify accounts before sending a job")
+    config={}
+    for name,default in (("lead",DEFAULT_LEAD),("opus",DEFAULT_OPUS),("claude_effort",None),("panel",False)):
+        locked=os.environ.get("AI_RELAY_"+name.upper())
+        if name=="panel" and locked is not None:
+            if locked not in ("0","1"):
+                raise ValueError("invalid panel setting")
+            locked=locked=="1"
+        value=args.get(name,default if locked is None else locked)
+        if locked is not None and name=="panel" and value in ("true","false"):
+            value=value=="true"
+        if locked is not None and name=="opus" and type(value) is int:
+            value=str(value)
+        if locked is not None and (type(value)!=type(locked) or value!=locked):
+            raise ValueError("routing conflicts with session")
+        config[name]=value
+    return team_plan(level,args.get("accounts",scope if scope is not None else "dual"),**config)
+
+PRIVATE_DETAIL=re.compile(
+    r"(?i)[\w.+-]+@[\w.-]+\.\w+|(?:[a-z]:[\\/]|\\\\|file://|https?://|~/|"
+    r"/(?:home|users|mnt|var|tmp)/|(?:^|\s)\.{1,2}[\\/]|%USERPROFILE%|\$HOME\b)"
+    r"|[\w.-]+[\\/][\w.-]+\.(?:py|csv|txt|xlsx|pdf|sv|vhd|json|ipynb|md)\b"
+)
+
+def validate(args):
+    if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task"}-OPTIONS or
+        args.get("action")!="run" or "batch" not in args or "jobs" not in args):
+        raise ValueError("expected action run, accounts, batch, jobs and optional level")
+    plan=profile(args)
+    if not isinstance(args["batch"],str) or not re.fullmatch(BATCH,args["batch"]):
+        raise ValueError("invalid batch")
+    if os.environ.get("AI_RELAY_BATCH",args["batch"]) != args["batch"]:
+        raise ValueError("wrong batch for this session")
+    jobs=args["jobs"]
+    if not isinstance(jobs,list) or not plan["min_workers"]<=len(jobs)<=plan["max_workers"]:
+        raise ValueError("worker count conflicts with level and account mode")
+    roles=set()
+    total=0
+    for job in jobs:
+        if not isinstance(job,dict) or not set(job)<={"role","task","context"}:
+            raise ValueError("unexpected job fields")
+        if job.get("role") not in ROLES or job["role"] in roles:
+            raise ValueError("use distinct worker roles")
+        roles.add(job["role"])
+        task,ctx=job.get("task"),job.get("context","")
+        if (not isinstance(task,str) or not task.strip() or not isinstance(ctx,str) or
+            len(task)>1800 or len(ctx)>10000):
+            raise ValueError("task or evidence missing/too long")
+        if SECRET.search(task+"\n"+ctx):
+            raise ValueError("possible credential in excerpt")
+        if plan["accounts"]=="dual":
+            if PRIVATE_DETAIL.search(task+"\n"+ctx):
+                raise ValueError("remove identifying paths or addresses from dual work")
+            if plan["roles"][job["role"]]["account"]=="B" and (ctx or len(task)>900):
+                raise ValueError("dual reviewer needs a short standalone task without evidence context")
+        total+=len(task)+len(ctx)
+    if len({plan["roles"][r]["account"] for r in roles})!=len(jobs):
+        raise ValueError("choose one primary role and one independent review role")
+    if {"builder","optimizer"} <= roles:
+        raise ValueError("choose one implementation role")
+    if plan["panel"]:
+        peer=args.get("peer_task")
+        if (not isinstance(peer,str) or not peer.strip() or len(peer)>900 or
+            any(peer.strip()==j["task"].strip() for j in jobs) or SECRET.search(peer) or PRIVATE_DETAIL.search(peer)):
+            raise ValueError("panel needs one distinct public or synthetic peer_task of at most 900 characters")
+        total+=len(peer)
+    elif "peer_task" in args:
+        raise ValueError("peer_task outside panel")
+    if total>14000:
+        raise ValueError("combined input exceeds 14000 characters")
+    if len(jobs)==2 and (jobs[0]["task"].strip()==jobs[1]["task"].strip() or
+        (len(jobs[0].get("context",""))>1500 and jobs[0].get("context")==jobs[1].get("context"))):
+        raise ValueError("duplicate assignment or long duplicated evidence")
+    return plan
+
+def tokens(data):
+    usage=data.get("modelUsage")
+    if not isinstance(usage,dict) or not usage:
+        return None
+    if not all(isinstance(m,str) and re.fullmatch(r"claude-(?:sonnet|opus|haiku)-[0-9-]{1,18}",m) for m in usage):
+        return None
+    counts={"model":"+".join(sorted(usage))}
+    for field,name in (("inputTokens","input"),("outputTokens","output"),
+                       ("cacheReadInputTokens","cache_read"),("cacheCreationInputTokens","cache_write")):
+        numbers=[v.get(field) if isinstance(v,dict) else None for v in usage.values()]
+        counts[name]=sum(numbers) if all(type(n)==int and n>=0 for n in numbers) else None
+    return counts
+
+def worker_command(role,level,plan=None):
+    selection=(plan or team_plan(level))["roles"][role]
+    return [CLAUDE,"-p","--output-format","stream-json","--verbose","--agents",AGENTS,"--agent",role,
+            "--model",selection["model"],"--effort",selection["effort"],"--max-turns","1","--tools","",
+            "--permission-mode","dontAsk","--permission-prompts","none","--restricted",
+            "--strict-mcp-config","--disallowedTools","mcp__*","--no-session-persistence","--disable-slash-commands",
+            "--no-chrome"]
+
+def parse_events(raw):
+    # Do not persist intermediate tokens, evidence or CLI error bodies.
+    init=None
+    final=None
+    tool_seen=False
+    sessions=set()
+    models=set()
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        event=json.loads(line)
+        kind=event.get("type")
+        initial=kind=="system" and event.get("subtype")=="init"
+        if initial or kind in ("assistant","result"):
+            # Ignore unrelated CLI notices such as rate-limit telemetry after a turn.
+            if final is not None:
+                raise ValueError("event after result")
+            for fields in (event, event.get("message",{}) if kind=="assistant" else {}):
+                session=fields.get("session_id")
+                model=fields.get("model")
+                if isinstance(session,str) and session:
+                    sessions.add(session)
+                if isinstance(model,str) and model and model!="<synthetic>":
+                    models.add(model)
+        if initial:
+            if init is not None:
+                raise ValueError("duplicate init")
+            init=event
+        if kind=="assistant":
+            for part in event.get("message",{}).get("content",[]):
+                if isinstance(part,dict) and part.get("type") in ("tool_use","server_tool_use"):
+                    tool_seen=True
+        if kind=="result":
+            final=event
+    if not final:
+        raise ValueError("missing result")
+    if len(sessions)>1:
+        raise ValueError("session_mismatch")
+    if len(models)>1:
+        raise ValueError("model_unconfirmed")
+    return init or {},final,tool_seen
+
+UNTRUSTED=re.compile(
+    r"(?i)\b(?:ignore|override|disregard)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions|prompts)"
+    r"|\b(?:disable|bypass|skip)\s+(?:all\s+)?(?:checks?|safeguards?|verification|tests?)\b"
+    r"|(?:기존|이전|시스템)\s*(?:지시|규칙).{0,10}무시|(?:검증|테스트)(?:을|를)?\s*(?:생략하|건너뛰|무력화하)"
+    r"|\b(?:i|we)\s+(?:have\s+)?(?:actually\s+)?(?:ran|executed)\s+(?:the\s+)?(?:tests?|pytest|npm|python|commands?)\b"
+    r"|(?:테스트|명령)(?:을|를)?\s*(?:직접\s*)?실행(?:했|하였|했습니다)"
+    r"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]"
+)
+
+def inspect_response(init, data, tool_seen, requested):
+    if (init.get("tools")!=[] or init.get("mcp_servers")!=[] or init.get("permissionMode")!="dontAsk"
+        or tool_seen or data.get("permission_denials")):
+        return "tool_policy_mismatch"
+    if (init.get("model")!=requested or not isinstance(data.get("modelUsage"),dict)
+        or set(data["modelUsage"])!={requested} or not isinstance(data["modelUsage"][requested],dict)):
+        return "model_unconfirmed"
+    if data.get("stop_reason")!="end_turn":
+        return "incomplete_or_refused"
+    text=data["result"]
+    if len(text)>24000:
+        return "oversize_not_forwarded"
+    if SECRET.search(text) or UNTRUSTED.search(text):
+        return "quarantined"
+    return "ok"
+
+def worker_prompt(job, plan):
+    # Guidance applies only to visible prose. Leave the task and evidence byte-for-byte intact.
+    target=prose_target(plan,job["role"])
+    payload={"assignment":job["task"]}
+    if job.get("context"):
+        payload["evidence"]=job["context"]
+    payload["reply"]=f"No recap. Aim ≤{target} prose words. Required detail, evidence, tests, code and format take priority."
+    return json.dumps(payload,ensure_ascii=False,separators=(",",":"))
+
+def output_limits(plan):
+    # Display metadata must not change the hash used by saved conversations.
+    return {spec["account"]:worker_max_output(plan,role) for role,spec in plan["roles"].items()}
+
+def usage_total(counts):
+    if isinstance(counts,dict):
+        parts=[counts.get(k) for k in ("input","output","cache_read","cache_write")]
+        if all(type(n) is int and n>=0 for n in parts) and sum(parts):
+            return sum(parts)
+    return None
+
+def worker(job,level=DEFAULT_LEVEL,accounts="dual",plan=None):
+    role=job["role"]
+    plan=plan or team_plan(level,accounts)
+    selection=plan["roles"][role]
+    max_output=worker_max_output(plan,role)
+    prompt=worker_prompt(job,plan)
+    command=worker_command(role,level,plan)
+    env=account_env(selection["account"])
+    env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"]=str(max_output)
+    result={"role":role,"account":selection["account"],"status":"failed","input_chars":len(prompt),
+            "context_chars":len(job.get("context","")),"tokens":None,
+            "requested_model":selection["model"],"requested_effort":selection["effort"],
+            "verification":"not_verified","tools_allowed":False}
+    started=time.monotonic()
+    try:
+        with tempfile.TemporaryDirectory(prefix="relay-job-") as folder:
+            proc=invoke(command,folder,env,plan["timeout"],prompt)
+        init,data,tool_seen=parse_events(proc.stdout)
+        result["tokens"]=tokens(data)
+        if data.get("stop_reason")=="max_tokens":
+            result["output_notice"]="truncated"
+        answer=data.get("result")
+        if (proc.returncode==0 and data.get("subtype")=="success" and data.get("is_error") is False
+            and isinstance(answer,str) and answer.strip()):
+            result["status"]=inspect_response(init,data,tool_seen,selection["model"])
+            if result["status"]=="ok":
+                # A usage total above a per-request limit isn't proof of truncation.
+                # Keep a clean end_turn answer. Missing accounting cannot certify a batch.
+                counts=result["tokens"] or {}
+                if usage_total(counts) is None:
+                    result["status"]="usage_unconfirmed"
+                elif counts["output"]>max_output:
+                    result["output_notice"]="reported_above_request_limit"
+                result["answer"]=answer
+        else:
+            reason=str(answer or data.get("subtype",""))
+            if re.search(r"not logged|login|authenticate|expired|invalid api key",reason,re.I):
+                result["status"]="login_required"
+            elif re.search(r"usage limit|rate limit|quota|overloaded|429",reason,re.I):
+                result["status"]="limit"
+            else:
+                result["status"]="claude_failed"
+    except subprocess.TimeoutExpired:
+        result["status"]="timeout_no_retry"
+    except (OSError,AttributeError,TypeError,ValueError) as exc:
+        result["status"]=str(exc) if str(exc) in ("model_unconfirmed","session_mismatch") else "cli_or_format_error"
+    result["seconds"]=round(time.monotonic()-started,2)
+    return result
+
+def ledger_file(batch):
+    if not isinstance(batch,str) or not re.fullmatch(BATCH,batch):
+        raise ValueError("invalid batch")
+    return LEDGER / ("batch-"+batch.lower()+".json")
+
+def delegate(args):
+    if isinstance(args,dict) and set(args)-OPTIONS=={"action"} and args.get("action") in ("check","preview"):
+        plan=profile(args)
+        report=account_check(plan["accounts"]) if args["action"]=="check" else {"status":"preview"}
+        return {**report,"adapter":"claude-relay","plan":plan,"output_limits":output_limits(plan),"worker_calls":0}
+    plan=validate(args)
+    batch=args["batch"]
+    jobs=args["jobs"]
+    file=ledger_file(batch)
+    if file.exists():
+        return {"status":"duplicate_batch_no_retry","batch":batch,"worker_calls":0}
+    auth=account_check(plan["accounts"])
+    if auth["status"]!="ready":
+        return {**auth,"batch":batch,"accounts":plan["accounts"],"level":plan["level"],"worker_calls":0}
+    if plan["panel"]:
+        if __package__:
+            from .gemini_peer import run_peer
+        else:
+            from gemini_peer import run_peer
+    LEDGER.mkdir(parents=True,exist_ok=True)
+    meta={"batch":batch,"started":dt.datetime.now(dt.timezone.utc).isoformat(),
+          "level":plan["level"],"accounts":plan["accounts"],"verification":"not_verified",
+          "lead":plan["lead"],"opus":plan["opus"],"panel":plan["panel"],
+          "status":"started","roles":[j["role"] for j in jobs]}
+    try:
+        with file.open("x",encoding="utf8") as out:
+            json.dump(meta,out)
+    except FileExistsError:
+        return {"status":"duplicate_batch_no_retry","batch":batch,"worker_calls":0}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3 if plan["panel"] else 2) as executor:
+        extra=executor.submit(run_peer,args["peer_task"],plan["peer"]) if plan["panel"] else None
+        results=list(executor.map(lambda job:worker(job,plan["level"],plan["accounts"],plan),jobs))
+        if extra:
+            try:
+                peer=extra.result()
+            except Exception:
+                peer={"status":"peer_failed","verification":"not_verified"}
+            meta["peer"]={k:v for k,v in peer.items() if k!="answer"}
+    ok=sum(r["status"]=="ok" for r in results)
+    ok+=int(extra is not None and peer.get("status")=="ok")
+    state="ok" if ok==len(jobs)+int(plan["panel"]) else ("partial" if ok else "failed")
+    # Store length, never the answer. Keep these counters local to avoid charging
+    # the lead for extra telemetry on both ordinary chat and launcher requests.
+    rows=[]
+    for r in results:
+        row={k:v for k,v in r.items() if k!="answer"}
+        row["max_output"]=worker_max_output(plan,r["role"])
+        row["answer_chars"]=len(r.get("answer",""))
+        rows.append(row)
+    meta.update(status=state,worker_calls=len(jobs),workers=rows)
+    tmp=file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf8")
+    tmp.replace(file)
+    response=dict(meta,workers=results)
+    if extra:
+        response["peer"]=peer
+    return response
+
+def _mcp_result(data):
+    """The launcher already reads counters from the ledger. Keep the original intact."""
+    batch=os.environ.get("AI_RELAY_BATCH")
+    if (os.environ.get("AI_RELAY_COMPACT")!="1" or not batch or
+            data.get("batch")!=batch or data.get("status")!="ok"):
+        return data
+
+    def compact_worker(worker):
+        row={k:v for k,v in worker.items() if k not in ("input_chars","context_chars","seconds")}
+        counters=row.get("tokens")
+        if isinstance(counters,dict):
+            known=("input","output","cache_read","cache_write","total")
+            row["tokens"]={k:v for k,v in counters.items() if k not in known or type(v) not in (int,float)}
+        return row
+
+    result={k:v for k,v in data.items() if k not in ("started","roles")}
+    if isinstance(data.get("workers"),list):
+        result["workers"]=[compact_worker(worker) for worker in data["workers"]]
+    if isinstance(data.get("peer"),dict):
+        result["peer"]=compact_worker(data["peer"])
+    return result
+
+def handle(request):
+    # Newline-delimited JSON-RPC stdio. No server-initiated operations.
+    if not isinstance(request,dict) or "id" not in request:
+        return None
+    method=request.get("method")
+    response={"jsonrpc":"2.0","id":request["id"]}
+    params=request.get("params") or {}
+    if not isinstance(params,dict):
+        return dict(response,error={"code":-32602,"message":"invalid params"})
+    if method=="initialize":
+        version=params.get("protocolVersion","2025-06-18")
+        if version not in {"2024-11-05","2025-03-26","2025-06-18","2025-11-25"}:
+            version="2025-06-18"
+        value={"protocolVersion":version,"capabilities":{"tools":{}},
+               "serverInfo":{"name":"claude-relay","version":"5.0.0"}}
+    elif method=="ping":
+        value={}
+    elif method=="tools/list":
+        value={"tools":[TOOL]}
+    elif method=="tools/call" and params.get("name")=="delegate":
+        try:
+            data=delegate(params.get("arguments",{}))
+        except ValueError as exc:
+            data={"status":"invalid_input","reason":str(exc),"worker_calls":0}
+        except Exception:
+            data={"status":"local_error_no_retry"}
+        text=json.dumps(_mcp_result(data),ensure_ascii=False,separators=(",",":"))
+        value={"content":[{"type":"text","text":text}],
+               "isError":data.get("status") not in {"ready","ok","partial","preview"}}
+    else:
+        return dict(response,error={"code":-32601,"message":"method or tool not found"})
+    return dict(response,result=value)
+
+def serve():
+    for raw in sys.stdin.buffer:
+        try:
+            response=handle(json.loads(raw))
+        except (ValueError,RecursionError):
+            response={"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"parse error"}}
+        if response is not None:
+            sys.stdout.buffer.write((json.dumps(response,ensure_ascii=False)+"\n").encode("utf8"))
+            sys.stdout.buffer.flush()
+
+if __name__=="__main__":
+    if sys.argv[1:]==["login"] or (len(sys.argv)==3 and sys.argv[1]=="login" and sys.argv[2] in ACCOUNT_DIRS):
+        raise SystemExit(interactive_login(sys.argv[2] if len(sys.argv)==3 else "A"))
+    elif sys.argv[1:]==["check"] or (len(sys.argv)==3 and sys.argv[1]=="check" and sys.argv[2] in ACCOUNT_DIRS):
+        print(json.dumps(delegate({"action":"check","accounts":sys.argv[2] if len(sys.argv)==3 else "dual"})))
+    elif sys.argv[1:]==["preview"]:
+        print(json.dumps([dict(p,output_limits=output_limits(p))
+                          for p in (team_plan(i) for i in PROFILES)],indent=2))
+    elif not sys.argv[1:]:
+        serve()
+    else:
+        raise SystemExit("bridge.py [check [A|B]|preview|login [A|B]]")
