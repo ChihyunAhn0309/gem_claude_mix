@@ -1,6 +1,10 @@
-# gem_claude_mix
+# AI Relay · Gemini와 Claude Code 두 계정으로 연구하기
 
-Antigravity에서 Gemini가 연구를 총괄하고, Claude Code 계정 A와 B가 서로 다른 작업을 맡습니다. 먼저 **이 저장소를 받은 서버에서 한 번 설치**합니다. 이후 어느 작업 폴더에서든 `claude`와 `claude-2`를 사용할 수 있습니다.
+Antigravity에서 Gemini가 연구를 계획하고 결과를 검증합니다. Claude Code 계정 A는 핵심 문제를 풀고, B는 A의 답을 보지 않고 독립적으로 반례와 테스트를 설계합니다.
+
+**[ZIP 다운로드](https://github.com/ChihyunAhn0309/gem_claude_mix/archive/refs/heads/main.zip)** · [서버 설치 안내](AI-Relay/SERVER-START.md) · [연구 운영 가이드](AI-Relay/ANTIGRAVITY.md)
+
+GitHub 로그인 없이 복제하거나 ZIP을 내려받을 수 있습니다. 각 서버에서 설치할 때 Antigravity와 Claude 두 계정에 직접 로그인합니다. 기본 구성은 아래 구독 조합을 확인합니다.
 
 | 명령 | 로그인 계정 | 역할 |
 |---|---|---|
@@ -8,11 +12,11 @@ Antigravity에서 Gemini가 연구를 총괄하고, Claude Code 계정 A와 B가
 | `claude-2` | B · 개인 Pro, Max 또는 Ultra | 별도 프로필에서 반례와 독립 테스트 |
 | `agy` | Antigravity | Gemini가 작업을 배정하고 결과를 검증 |
 
-## 가장 빠른 시작
+## 시작하기
 
-저장소 접근 권한이 있는 GitHub 계정으로 [ZIP 다운로드](https://github.com/ChihyunAhn0309/gem_claude_mix/archive/refs/heads/main.zip) 후 압축을 풀거나 Git으로 복제합니다. SSH 서버에 GitHub 계정을 연결하기 어렵다면 내 PC에서 ZIP을 받아 서버에 복사해도 됩니다. GitHub 로그인은 저장소 다운로드에만 필요합니다.
+[Python 3.11 이상](https://www.python.org/downloads/)과 인터넷 연결이 필요합니다. 복제하려면 Git을 사용하세요. ZIP을 받았다면 압축을 푼 뒤 `setup.py`가 있는 폴더에서 시작합니다. 설치기는 누락된 Claude Code와 Antigravity CLI를 각 회사의 공식 설치 스크립트로 설치합니다.
 
-**Linux · Ubuntu · SSH, Bash 기준**
+### Linux · Ubuntu · SSH
 
 ```bash
 git clone https://github.com/ChihyunAhn0309/gem_claude_mix.git
@@ -20,9 +24,9 @@ cd gem_claude_mix
 source ./install.sh
 ```
 
-ZIP을 이미 풀었다면 `install.sh`가 있는 폴더에서 마지막 줄만 실행하세요. Bash에서 `source`를 쓰면 현재 셸에도 명령 경로를 적용합니다. 다른 셸에서는 `bash install.sh`를 실행하고 새 터미널을 여세요. SSH 세션에서는 Antigravity가 브라우저 대신 로그인 주소를 표시합니다. 필요하면 `bash install.sh --no-browser`를 사용하세요.
+ZIP을 받았다면 Bash에서 마지막 줄만 실행하세요. `source`를 쓰면 현재 셸에도 명령 경로를 적용합니다. 다른 셸에서는 `bash install.sh`를 실행하고 새 터미널을 여세요. SSH 세션에서는 Antigravity가 로그인 주소를 표시합니다. 필요하면 `bash install.sh --no-browser`를 사용하세요.
 
-**Windows · PowerShell 또는 CMD**
+### Windows
 
 압축을 푼 뒤 **INSTALL-WINDOWS.cmd**를 더블클릭하거나 PowerShell에서 실행합니다.
 
@@ -34,10 +38,10 @@ Set-Location gem_claude_mix
 
 설치 후 터미널과 실행 중인 Antigravity를 다시 엽니다. VS Code 터미널에서 경로가 갱신되지 않으면 편집기 전체를 다시 시작하세요.
 
-### 처음 한 번만 확인할 내용
+### 설치와 로그인
 
-- [Python 3.11 이상](https://www.python.org/downloads/)이 필요합니다. Linux는 `python3`, Windows는 `py -3` 또는 `python`을 사용합니다. Bash와 curl이 필요한 Linux 환경, Git for Windows가 필요한 Windows 환경 등 [Claude Code 설치 조건](https://code.claude.com/docs/en/setup)과 [Antigravity CLI 지원 환경](https://antigravity.google/docs/getting-started/?tab=cli)을 확인하세요. 별도 pip 패키지는 필요 없습니다.
-- 기본 설치는 누락된 네이티브 CLI만 두 회사의 공식 설치 스크립트로 설치합니다. 인터넷 연결이 필요합니다. 신뢰하는 개인 사용자 환경에서 실행하세요. sudo나 관리자 계정은 필요 없습니다.
+- Linux는 `python3`, Bash, curl을 사용합니다. Windows는 `py -3` 또는 `python`을 사용합니다. [Claude Code 설치 조건](https://code.claude.com/docs/en/setup)과 [Antigravity CLI 지원 환경](https://antigravity.google/docs/getting-started/?tab=cli)을 확인하세요. Relay 실행에는 별도 pip 패키지가 필요 없습니다.
+- 설치 스크립트를 확인하고 본인이 사용하는 일반 계정으로 실행하세요. 공용 서버에서는 다른 사람과 홈 디렉터리를 공유하지 마세요.
 - 설치기는 `~/Documents/AI-Relay`에 확인된 프로그램 파일을 놓고 Antigravity의 사용자 스킬 7개, 로컬 MCP와 대화별 단계 훅, `~/.local/bin/claude-2`(Windows는 `claude-2.cmd`)를 등록합니다. PATH에 없는 경로만 사용자 셸 설정 또는 Windows 사용자 PATH에 추가합니다. 다른 파일과 충돌하면 덮어쓰지 않습니다.
 - 로그인 순서는 **Antigravity → Claude A → Claude B**입니다. 이미 확인된 로그인은 건너뜁니다. 브라우저에서 A는 Team 계정, B는 별도의 개인 계정을 선택하세요. 같은 계정이 두 번 선택되면 연결 검사가 실패합니다. 발급된 인증 코드는 해당 CLI 화면에만 입력하세요.
 - 완료 표시가 `dual ready distinct True`이면 두 Claude 계정이 분리된 상태입니다. 이 검사는 모델 호출이나 모든 모델의 이용 가능 여부를 보장하지 않습니다.
@@ -52,7 +56,7 @@ agy login
 
 기본 CLI를 그대로 실행하려면 `claude` 또는 `claude-2`를 입력하세요. `claude-2`는 해당 프로세스에만 `CLAUDE_CONFIG_DIR=$HOME/.claude-2`를 적용합니다. [Claude 공식 다중 계정 방식](https://code.claude.com/docs/en/authentication)을 따릅니다. 기본 `claude`의 환경과 세션은 그대로 둡니다. 두 계정에 공통 API 키나 전역 `CLAUDE_CONFIG_DIR`을 지정하지 마세요. 기존 셸 별칭이나 함수가 설치한 명령보다 우선할 수 있습니다. Linux에서는 `type -a claude claude-2`, Windows에서는 `Get-Command claude,claude-2 -All`로 경로를 확인하세요.
 
-설치 폴더의 `setup.py`로도 상태를 확인할 수 있습니다. 아래 예시에서 Windows는 `python3`를 `py -3`으로 바꿉니다.
+저장소를 복제하거나 ZIP을 푼 폴더에서 상태를 확인할 수 있습니다. Windows에서는 `python3`를 `py -3`으로 바꿉니다.
 
 ```bash
 python3 -I -B setup.py --check
@@ -81,6 +85,10 @@ Windows에서는 `Documents\AI-Relay\RUN-RESEARCH.cmd`를 엽니다. 두 계정�
 SSH 서버에 설치해도 로컬 Antigravity가 원격 프로세스와 자동 연결되지는 않습니다. 해당 서버의 CLI를 사용하거나 실제 Antigravity가 실행되는 환경에도 설치하세요. IDE의 최근 단계 표시는 [선택 설치 확장](AI-Relay/status-extension/README.md)을 사용합니다.
 
 [상세 설치·복구 안내](AI-Relay/SERVER-START.md) · [연구 운영 가이드](AI-Relay/ANTIGRAVITY.md) · [유지보수 문서](AI-Relay/AGENTS.md)
+
+## 공개 저장소에 올리지 말아야 할 파일
+
+자신의 작업을 포크하거나 오류를 보고할 때는 `~/.claude`, `~/.claude-2`, `~/.gemini`, 인증 링크, 토큰, 대화 기록과 연구 데이터를 제외하세요. 문제를 재현할 때는 가상 입력과 비식별 오류 메시지를 사용하세요. 이 저장소에는 예제와 가상 과제의 측정 결과가 포함되어 있습니다.
 
 ## 배포 및 오프라인 검사
 
