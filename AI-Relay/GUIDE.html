@@ -30,6 +30,72 @@ th{background:#e7f3eb}tr td:first-child{width:20%;font-weight:bold}.table{overfl
 <a href="#handoff">05　에이전트 지침</a>
 <small>바로가기</small><a class="aux" href="#profiles">Claude 계정 선택</a><a class="aux" href="#savings">Gemini 절감 실측</a><a class="aux" href="#levels">작업 강도 L1~L5</a><a class="aux" href="#research">연구 요청 예시</a><a class="aux" href="#limits">AI 연구 제한</a><a class="aux" href="#checks">성능·원본 검사</a><a class="aux" href="#measurement">사용량 시험</a><a class="aux" href="#trial">구독 결정 방법</a><a class="aux" href="#editor">로컬 사용법</a><a class="aux" href="ANTIGRAVITY.md">자동 분업 원문 ↗</a></aside><article>
 <section id="server"><h1>AI Relay 새 서버 시작 안내</h1>
+<h2>Opus와 Astra 자동 배정</h2>
+<p>Gemini는 총괄과 최종 검증을 계속 담당합니다. 요청 시작 시 Codex CLI에서 ChatGPT 로그인이 확인되면 주 연구원은 요청 주제와 같은 대화의 이전 배정을 바탕으로 결정합니다. 시스템 구현과 GPU 추론 최적화에는 Opus 5.6, 통계·수치 해석과 수학적 유도에는 GPT-6.3 Astra를 우선합니다. 조건이 겹치거나 주제가 분명하지 않으면 이전 선택을 참고하거나 Gemini가 현재 대화에서 결정합니다. 모델 선택을 위한 추가 호출은 없습니다.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>단계</th>
+<th>Gemini 실행기</th>
+<th>Opus 주 담당</th>
+<th>이때 Astra 검산</th>
+<th>Astra 주 담당</th>
+<th>독립 검토 B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>/r1</td>
+<td>Low</td>
+<td>Low</td>
+<td>생략</td>
+<td>Low</td>
+<td>생략</td>
+</tr>
+<tr>
+<td>/r2</td>
+<td>Medium</td>
+<td>Medium</td>
+<td>생략</td>
+<td>Medium</td>
+<td>필요시 Medium</td>
+</tr>
+<tr>
+<td>/r3</td>
+<td>High</td>
+<td>High</td>
+<td>필요시 Medium</td>
+<td>High</td>
+<td>High</td>
+</tr>
+<tr>
+<td>/r4</td>
+<td>XHigh</td>
+<td>XHigh</td>
+<td>필요시 High</td>
+<td>XHigh</td>
+<td>XHigh</td>
+</tr>
+<tr>
+<td>/r5</td>
+<td>XHigh</td>
+<td>Max</td>
+<td>필요시 Max</td>
+<td>Max</td>
+<td>Max</td>
+</tr>
+</tbody>
+</table></div>
+<p>Astra가 주 담당이면 Claude A는 호출하지 않습니다. L3 이상에서 B는 Opus 5.5로 별도의 반례나 독립 시험을 담당합니다. B는 다른 작업자의 답이나 보충 자료를 받지 않습니다. 앱의 L1은 간단한 작업을 직접 처리할 수 있습니다. Opus 주 담당 L3~5에서 추가 GPT 검산은 요청했거나 별도의 근거를 얻을 때 사용합니다. Astra 목표 강도 미지원 시 자동 하향 없이 해당 배치를 중지합니다.</p>
+<h3>새 서버에서 시작하기</h3>
+<ol>
+<li>Windows PowerShell에서 <code>.\INSTALL-WINDOWS.cmd</code>, Linux Bash에서 <code>source ./install.sh</code>를 실행하세요. Antigravity와 Claude 계정 두 개를 연결합니다. Codex CLI가 없거나 ChatGPT로 로그인하지 않은 경우에는 기존 Gemini와 두 Claude 계정 구성이 그대로 작동합니다.</li>
+<li>GPT를 포함하려면 <a href="https://developers.openai.com/codex/cli/">Codex CLI</a>를 설치한 뒤 해당 서버의 같은 사용자로 <code>codex login</code>을 실행하고 ChatGPT 계정을 선택하세요. 브라우저에서 ChatGPT에 로그인하는 것만으로는 적용되지 않습니다. 필요한 경우 Antigravity를 다시 열어 CLI 경로를 반영하세요. 설치 후에는 별도 설정 없이 다음 요청부터 인식하고, <code>codex logout</code> 후에는 기존 구성으로 돌아갑니다.</li>
+<li>설치 시점에 Codex 로그인까지 요청하려면 이미 Codex CLI를 설치한 뒤 같은 설치 명령에 <code>--with-codex</code>를 붙입니다. 이 옵션을 명시하면 연결이 확인되어야 설치 검사가 완료됩니다. <code>py -3 -I -B setup.py --check --with-codex</code>는 연결 검사만 합니다. Linux에서는 <code>py -3</code>을 <code>python3</code>로 바꿉니다.</li>
+<li>이 버전은 Codex CLI 0.180.0의 로컬 App Server에서 시험했습니다. ChatGPT Plus와 Pro 계열의 구독 인증 및 모델 지원을 확인하며 OpenAI API 키로 대체하지 않습니다. 계정이 연결된 뒤의 한도·권한·모델 오류는 자동 재전송 사유가 아닙니다.</li>
+<li>다른 작업에서는 Codex 로그인을 유지하되 이 기능을 끄려면 사용자 홈에 <code>.gemini/config/ai-relay-astra.off</code>라는 빈 파일을 두세요. 파일 이름을 바꾸면 다음 요청부터 자동 감지를 재개합니다.</li>
+</ol>
+<p><a href="#team-example">단계별 명령 사용 예</a>를 참고하세요.</p>
 <p>GitHub 또는 새 설치 묶음을 내려받았다면 상위 폴더에서 Windows는 INSTALL-WINDOWS.cmd, Linux·SSH는 bash install.sh를 실행한다. 공식 CLI가 없으면 설치한 후 로그인 화면을 순서대로 연다. 수동 로그인은 claude auth login, claude-2 auth login, agy login으로 진행한다. 아래 ZIP 내부 설치 안내는 수동 등록용이다.</p>
 <p>이 파일은 서버용 ZIP의 시작 안내다. 개인 계정으로 쓸 수 있는 신뢰하는 전용 사용자 환경에서 진행한다. 이 ZIP은 CLI와 로그인 정보를 포함하지 않는다. 연구 자료와 프로그램은 분리해서 보관한다.</p>
 <h2>이미 설정된 PC에서 바로 사용</h2>
@@ -38,7 +104,7 @@ th{background:#e7f3eb}tr td:first-child{width:20%;font-weight:bold}.table{overfl
 </code></pre>
 <ol>
 <li>첫 질문은 실행 방식이다. 1은 새 연구, 2는 이어가기, 3은 제공한 지문만 푸는 독립 문제다. 4로 상태만 확인하거나 5로 Gemini 실행기 사용량과 Claude 역할별 출력 기록을 볼 수도 있다.</li>
-<li>다음 질문은 강도다. Enter로 L5를 선택하거나 1~5를 입력한다. <code>auto</code>는 첫 요청으로 L1~L3만 판단한다. 같은 대화에서 강도와 계정은 유지한다.</li>
+<li>다음 질문은 강도다. 새 연구는 Enter로 L5를 선택하거나 1~5를 입력한다. 대화 재개에서 Enter와 auto는 이전 단계를 유지한다. <code>auto</code>는 첫 요청으로 L1~L3만 판단한다. 같은 대화에서 강도와 계정은 유지한다.</li>
 <li><code>dual</code>은 두 계정 모두에 공유 가능한 공개·가상 과제 전용이다. A나 B를 고르면 해당 계정 한 명만 참여한다. Gemini에도 공유할 수 있는 자료만 입력한다.</li>
 <li>1과 2에서는 해당 연구의 작업 폴더를 지정한다. 3에서는 폴더를 묻지 않는다. <code>작업 &gt;</code>에서 목표·자료·검증 기준을 한 줄로 입력하면 실행한다. 지침 파일이나 인증 정보를 따로 붙여 넣을 필요가 없다.</li>
 <li>한 번에 보고된 결과에서 요청 모델과 작업자별 <code>ok</code>를 확인하고, 결론이 실제로 어떤 근거와 시험을 통과했는지 따로 본다. 같은 질문의 후속 분석은 이어서 입력하고, 빈 줄로 종료한다. 같은 장치·폴더·배정이라면 메뉴 2에서 기간 제한 없이 마지막 성공 대화를 이어간다. 재개 기록과 Gemini 원본 대화가 남아 있어야 한다. 기존 L4 Max에는 5, 기존 L4 XHigh에는 4를 선택한다. 로그인이나 연구가 바뀌면 메뉴 1을 선택한다.</li>
@@ -209,8 +275,88 @@ python3 -I -B team/launch.py --menu
 </ul>
 </section>
 <section id="team"><h1>AI 연구를 위한 Gemini·Claude 자동 분업</h1>
-<p><strong>연구 기본값은 L5 dual이다.</strong> Gemini 4 Neon XHigh가 연구 질문과 채택 기준을 세우고 자료를 관리한다. Claude A의 Opus 5.6 Max가 핵심 계산·설계·구현을 맡고 B의 Opus 5.5 Max가 독립적으로 반례와 시험을 설계한다. Gemini가 원문과 실제 검증 결과를 대조해 한 번에 보고한다. ChatGPT Plus는 필요하지 않다.</p>
+<p><strong>연구 기본값은 L5 dual이다.</strong> Gemini 4 Neon XHigh가 연구 질문과 채택 기준을 세우고 자료를 관리한다. Claude A의 Opus 5.6 Max가 핵심 계산·설계·구현을 맡고 B의 Opus 5.5 Max가 독립적으로 반례와 시험을 설계한다. Gemini가 원문과 실제 검증 결과를 대조해 한 번에 보고한다. 기본 설치는 Codex 없이 작동한다. Codex CLI에 ChatGPT로 로그인했다면 다음 자동 배정 규칙이 우선한다.</p>
 <p><a href="QUALITY.html">네 모델의 실측 성적표</a>에서 강도별 결과와 미완료된 시험, 조합별 근거를 확인할 수 있다.</p>
+<h2>Opus와 Astra 자동 배정</h2>
+<p>Gemini는 총괄과 최종 검증을 계속 담당합니다. 요청 시작 시 Codex CLI에서 ChatGPT 로그인이 확인되면 주 연구원은 요청 주제와 같은 대화의 이전 배정을 바탕으로 결정합니다. 시스템 구현과 GPU 추론 최적화에는 Opus 5.6, 통계·수치 해석과 수학적 유도에는 GPT-6.3 Astra를 우선합니다. 조건이 겹치거나 주제가 분명하지 않으면 이전 선택을 참고하거나 Gemini가 현재 대화에서 결정합니다. 모델 선택을 위한 추가 호출은 없습니다.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>단계</th>
+<th>Gemini 실행기</th>
+<th>Opus 주 담당</th>
+<th>이때 Astra 검산</th>
+<th>Astra 주 담당</th>
+<th>독립 검토 B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>/r1</td>
+<td>Low</td>
+<td>Low</td>
+<td>생략</td>
+<td>Low</td>
+<td>생략</td>
+</tr>
+<tr>
+<td>/r2</td>
+<td>Medium</td>
+<td>Medium</td>
+<td>생략</td>
+<td>Medium</td>
+<td>필요시 Medium</td>
+</tr>
+<tr>
+<td>/r3</td>
+<td>High</td>
+<td>High</td>
+<td>필요시 Medium</td>
+<td>High</td>
+<td>High</td>
+</tr>
+<tr>
+<td>/r4</td>
+<td>XHigh</td>
+<td>XHigh</td>
+<td>필요시 High</td>
+<td>XHigh</td>
+<td>XHigh</td>
+</tr>
+<tr>
+<td>/r5</td>
+<td>XHigh</td>
+<td>Max</td>
+<td>필요시 Max</td>
+<td>Max</td>
+<td>Max</td>
+</tr>
+</tbody>
+</table></div>
+<p>Astra가 주 담당이면 Claude A는 호출하지 않습니다. L3 이상에서 B는 Opus 5.5로 별도의 반례나 독립 시험을 담당합니다. B는 다른 작업자의 답이나 보충 자료를 받지 않습니다. 앱의 간단한 L1 작업은 Gemini가 직접 처리할 수 있습니다. 위임 배치를 지정하는 실행기에서는 L1도 한 명의 응답을 확인합니다.</p>
+<p><strong>강도와 인원은 따로 정합니다.</strong> Opus가 주 담당이면 L3~5에서 사용자가 요청했거나 B와 다른 방법·반례·기준값을 제공할 때만 GPT 검산을 추가합니다. L4·L5의 반증 사례와 독립 기준 비교는 그대로 유지합니다. 예를 들어 B는 누락된 실패 요청을 지적하고 GPT는 경과시간을 분모로 한 기준값을 따로 계산할 수 있습니다. B에게는 판정에 필요한 단위·가정·분모와 허용 오차를 짧게 명시합니다. 같은 계산의 단순한 표현 변경은 일부 감지하며 의미상 중복을 모두 판별하지는 못합니다.</p>
+<h3>새 서버에서 시작하기</h3>
+<ol>
+<li>Windows PowerShell에서 <code>.\INSTALL-WINDOWS.cmd</code>, Linux Bash에서 <code>source ./install.sh</code>를 실행하세요. Antigravity와 Claude 계정 두 개를 연결합니다. Codex CLI가 없거나 ChatGPT로 로그인하지 않은 경우에는 기존 Gemini와 두 Claude 계정 구성이 그대로 작동합니다.</li>
+<li>GPT를 포함하려면 <a href="https://developers.openai.com/codex/cli/">Codex CLI</a>를 설치한 뒤 해당 서버의 같은 사용자로 <code>codex login</code>을 실행하고 ChatGPT 계정을 선택하세요. 브라우저에서 ChatGPT에 로그인하는 것만으로는 적용되지 않습니다. 필요한 경우 Antigravity를 다시 열어 CLI 경로를 반영하세요. 설치 후에는 별도 설정 없이 다음 요청부터 인식하고, <code>codex logout</code> 후에는 기존 구성으로 돌아갑니다.</li>
+<li>설치 시점에 Codex 로그인까지 요청하려면 이미 Codex CLI를 설치한 뒤 같은 설치 명령에 <code>--with-codex</code>를 붙입니다. 이 옵션을 명시하면 연결이 확인되어야 설치 검사가 완료됩니다. <code>py -3 -I -B setup.py --check --with-codex</code>는 연결 검사만 합니다. Linux에서는 <code>py -3</code>을 <code>python3</code>로 바꿉니다.</li>
+<li>이 버전은 Codex CLI 0.180.0의 로컬 App Server에서 시험했습니다. ChatGPT Plus와 Pro 계열의 구독 인증 및 모델 지원을 확인하며 OpenAI API 키로 대체하지 않습니다. 계정이 연결된 뒤의 한도·권한·모델 오류는 자동 재전송 사유가 아닙니다.</li>
+<li>다른 작업에서는 Codex 로그인을 유지하되 이 기능을 끄려면 사용자 홈에 <code>.gemini/config/ai-relay-astra.off</code>라는 빈 파일을 두세요. 파일 이름을 바꾸면 다음 요청부터 자동 감지를 재개합니다.</li>
+</ol>
+<h3 id="team-example">사용 예</h3>
+<p>같은 Antigravity 채팅에서 한 줄씩 보내세요.</p>
+<pre><code class="language-text">/r3 GPU inference 처리량이 10에서 15로 증가했다. 증가율과 시간 단축률을 별도로 검산해 줘.
+새 연구. 가상 관측치 2,4,6,8을 통계 분석하고 불편 표본분산을 구해 줘.
+/r4 이어서 이상치의 영향을 검토해 줘.
+/roff
+</code></pre>
+<ul>
+<li>단계만 입력하면 작업자를 부르지 않습니다. 일반 후속 질문은 같은 단계가 유지됩니다. 같은 대화에서 '이어서'로 시작하면 이전 주 담당을 우선하고, '새 연구'는 주제를 다시 분류합니다. 앱에서 선택한 Gemini 자체의 모델과 강도는 슬래시 명령으로 바뀌지 않습니다.</li>
+<li>적용 범위는 활성화된 채팅의 /r1~5와 연구 실행기의 dual·mixed 기본 구성입니다. A/B 단독, 모델 버전 고정, 별도 Carbon 패널에서는 Codex를 호출하지 않습니다. 명시적인 /claude-team은 한 번만 기존 방식으로 호출합니다.</li>
+<li>로그인한 Codex까지 포함해 모든 참여 서비스에 보낼 수 있는 공개·가상 문제만 분담하세요. 개인 연구 기록, 사내 코드, 경로, 계정 정보와 원문 전체는 보내지 않습니다. 자동 필터가 민감도를 완전히 판별해 주지는 않습니다.</li>
+<li>GPT는 격리된 임시 세션에서 텍스트로만 분석합니다. GPT가 배정되면 요청 강도가 지원되는지 확인합니다. 미지원 시 작업자를 호출하기 전에 해당 배치를 중지합니다. 총괄 사용량은 이미 발생할 수 있습니다. <code>--claude-effort</code>는 GPT의 시간 제한에 영향을 주지 않습니다. 인증·사용량·시간 초과 오류, 거절, 모델 불일치가 발생하면 다른 모델에 자동 재전송하지 않습니다. 오류를 완료로 보고하지 마세요.</li>
+<li>Gemini는 답변을 후보로 취급하고 별도 근거로 검증합니다. 실행기의 배치 기록에서 실제 모델, 요청 강도와 작업자 상태를 확인하세요. <code>USAGE.cmd</code>에서 서비스별 토큰을 구분합니다. 구독 한도 소비량이나 절감률은 이 수치로 확정할 수 없습니다.</li>
+</ul>
 <h2>지금 시작하는 방법</h2>
 <p><strong>평소에는 <code>RUN-RESEARCH.cmd</code>를 연다.</strong> 작업에 맞는 번호를 고른 뒤, 수준과 계정에서 Enter를 누르면 L5 dual을 쓴다. 역할 배정과 교차 검증은 한 번의 요청으로 진행한다. 두 Claude 계정 모두에 공유할 수 있는 공개·가상 문제에만 dual을 사용한다.</p>
 <div class="table"><table>
@@ -244,7 +390,7 @@ python3 -I -B team/launch.py --menu
 </tr>
 <tr>
 <td><strong>5 사용 기록</strong></td>
-<td>최근 7일의 Gemini 사용량과 Claude 작업자별 출력</td>
+<td>최근 7일의 Gemini·Claude·Codex 사용량과 미연결 기록</td>
 <td><code>USAGE.cmd</code>와 같다. Gemini는 실행기, Claude는 앱과 실행기의 Relay 위임 기록을 로컬에서 모은다.</td>
 </tr>
 </tbody>
@@ -348,8 +494,8 @@ python3 -I -B team/launch.py --menu
 </tr>
 </tbody>
 </table></div>
-<p>표는 dual의 역할별 <strong>선택 가능 설정</strong>이다. L3~L5에서는 A와 B를 같은 배치로 병렬 호출한다. L1에서 Gemini가 단독 처리할 수 있다. L2에서 별도 과제가 있으면 두 명도 쓴다. A 전용 또는 B 전용은 기본 Opus 5.6 한 명으로 제한된다. 단일 계정으로 바꿔도 Gemini 총괄은 유지한다.</p>
-<p>단계를 생략한 앱의 팀 명령과 실행기의 Enter는 L5다. <code>auto</code> 또는 <code>자동</code>을 명시하면 단순 작업 L1, 일반 업무 L2, 연구·통계·시스템 작업 L3로 추정한다. 수동 선택이 우선이다. Claude 두 명의 강도만 한 단계 낮추려면 4를 고른다. Gemini는 XHigh를 유지한다.</p>
+<p>표는 Codex를 사용하지 않을 때 dual의 역할별 <strong>선택 가능 설정</strong>이다. L3~L5에서는 A와 B를 같은 배치로 병렬 호출한다. L1에서 Gemini가 단독 처리할 수 있다. L2에서 별도 과제가 있으면 두 명도 쓴다. A 전용 또는 B 전용은 기본 Opus 5.6 한 명으로 제한된다. 단일 계정으로 바꿔도 Gemini 총괄은 유지한다.</p>
+<p>단계를 생략한 앱의 팀 명령과 새 연구의 Enter는 L5다. 대화 재개 시 Enter 또는 <code>auto</code>는 이전에 확인한 단계를 사용한다. <code>auto</code> 또는 <code>자동</code>을 명시하면 단순 작업 L1, 일반 업무 L2, 연구·통계·시스템 작업 L3로 추정한다. 수동 선택이 우선이다. Claude 두 명의 강도만 한 단계 낮추려면 4를 고른다. Gemini는 XHigh를 유지한다.</p>
 <p>PowerShell에서 아래 명령은 <strong>배정만 미리 본다.</strong> 실제 작업은 <code>--preview</code>를 빼고 실행한다. <code>--workspace .</code>은 현 프로젝트 폴더다.</p>
 <pre><code class="language-powershell">$run = &quot;$HOME\Documents\AI-Relay\team\launch.py&quot;
 py -3 -B $run 5 &quot;서빙 지연과 분산 가정을 독립적으로 검산해 줘&quot; --workspace . --panel --preview
@@ -665,11 +811,11 @@ py -3 -B $guard verify audit-01
 </table></div>
 <p>숫자는 각 요청에 지정한 <a href="https://code.claude.com/docs/en/env-vars">Claude Code 출력 상한</a>이다. <a href="https://platform.claude.com/docs/en/build-with-claude/effort">추론도 이 한도에 포함된다</a>. 할당량을 다 쓸 필요는 없다. Claude 강도를 따로 지정하면 그 강도의 상한과 대기 시간을 적용한다. dual L3 이상에서 B에게 High를 지정했을 때만 16,000을 쓴다. 단독 B High는 20,000이다.</p>
 <p>본문 분량은 역할별 권장치다. 분석에는 analyst·builder·optimizer, 검토에는 critic·tester가 속한다. 필요한 계산, 근거, 코드, 테스트와 요청 형식을 우선한다. 같은 원인으로 묶이는 테스트는 입력과 기댓값을 표로 정리한다. Gemini는 작업자 답변을 그대로 반복하지 않고 검증한 결론과 한계를 한 번만 정리한다. 전달 본문은 기존대로 한 명당 24,000자를 넘으면 보내지 않는다.</p>
-<p>실행기와 로컬 원장에서 요청 상한, 보고된 출력 토큰, 실제 전달한 글자 수를 비교한다. 원장에 답변 원문은 남기지 않는다. 상한보다 큰 수치가 보고돼도 정상 종료와 안전 검사를 통과하면 경고만 남기고 답변을 전달한다. 실제 출력 중단·거부·의심 응답은 차단한다. 사용량이 불완전하면 안전 검사를 통과한 답만 미확인으로 전달한다. 자동 재호출은 없다. 실행기는 모든 필수 작업이 확인된 성공 턴만 재개 기록을 남긴다. 이전 포인터는 요청 전 무효화하므로 실패 후에는 프로젝트의 허용된 상태 기록을 확인한다.</p>
+<p>실행기와 로컬 원장에서 요청 상한, 보고된 출력 토큰, 실제 전달한 글자 수를 비교한다. 원장에 답변 원문은 남기지 않는다. 상한보다 큰 수치가 보고돼도 정상 종료와 안전 검사를 통과하면 경고만 남기고 답변을 전달한다. 실제 출력 중단·거부·의심 응답은 차단한다. 사용량이 불완전하면 안전 검사를 통과한 답만 미확인으로 전달한다. 자동 재호출은 없다. 실행기는 모든 필수 작업이 확인된 성공 턴만 재개 기록을 남긴다. 실행 전에 CLI·권한·파일 확인이 실패하면 기존 재개 기록을 유지한다. 실제 요청을 시작한 뒤 중단되면 자동 재개를 막고 로컬에 마지막 성공 시각과 설정 지문만 별도로 남긴다. 원격 대화의 복원본이 아니므로 프로젝트의 <code>.ai-relay/STATE.md</code> 및 산출물과 대조해 새 대화로 복구한다.</p>
 <p><code>USAGE.cmd</code> 아래쪽에서 Claude 계정, 역할, effort, 요청 상한별 출력 토큰과 전달 글자 수의 합계·중앙값, 정상 처리 건수와 한도 중단 기록을 확인한다. 출력 토큰은 추론을 포함할 수 있고 글자 수는 본문 길이다. 과거 상한이 없는 기록은 따로 집계한다. 상한을 조정할 때는 같은 유형의 연구와 검증 범위를 비교한다. 글자 수만 보고 추론량이나 구독 한도 절감률을 추정하지 않는다.</p>
 <p>기존 26,000 XHigh 대화도 배정과 폴더가 같으면 재개할 수 있다. L4·L5 패널의 추가 Gemini는 최대 1,200초까지 기다린다. MCP 대기 설정은 1,380초이고 총괄 세션은 35분이다. 긴 실험은 구간별로 상태와 증거를 남긴다.</p>
-<p>작업 설명은 1명당 1,800자(dual의 B는 900자, 추가 발췌 금지), 발췌는 10,000자, 배치 합계는 14,000자 이하다. 동일 배치 ID는 재실행하지 않는다. 실행기에서 시작한 세션은 수준과 계정 모드, 배치를 환경변수로 고정한다. 앱에서 요청당 한 배치를 지키는 것은 스킬 지침이며 새 ID를 전역 차단하지 않는다. 실패 시 재요청하거나 결제 경로를 전환하지 않는다. 가능한 범위는 Gemini가 직접 처리하며 실패한 부분은 밝힌다.</p>
-<p>실행기 종료 코드 0은 Gemini 응답과 일치하는 Claude 실행 기록을 확인했다는 뜻이다. 1은 실행 문제, 2는 입력·설정 문제, 3은 Gemini가 응답했지만 Claude 분업 미확인, 4는 보호 파일 검사 실패, 130은 사용자 중단이다. 단독 처리한 L1도 3이 나올 수 있다. 코드 0으로 연구 결론의 타당성을 인증할 수는 없다.</p>
+<p>작업 설명은 1명당 1,800자(dual의 B는 900자, 추가 발췌 금지), 발췌는 10,000자, 배치 합계는 14,000자 이하다. 동일 배치 ID는 재실행하지 않는다. 실행기에서 시작한 세션은 수준과 계정 모드, 배치를 환경변수로 고정한다. 앱의 활성 /r 대화에서는 같은 사용자 턴에 두 번째 배치 ID가 들어오면 훅이 차단한다. 성공한 작업자 기록만 다음 턴 주 담당 선택에 반영한다. 실패 시 재요청하거나 결제 경로를 전환하지 않는다. 가능한 범위는 Gemini가 직접 처리하며 실패한 부분은 밝힌다.</p>
+<p>실행기 종료 코드 0은 Gemini 응답과 일치하는 해당 작업자 실행 기록을 확인했다는 뜻이다. 1은 실행 문제, 2는 입력·설정 문제, 3은 Gemini가 응답했지만 분업 미검증 또는 목표 강도 미지원, 4는 보호 파일 검사 실패, 130은 사용자 중단이다. 단독 처리한 L1도 3이 나올 수 있다. 코드 0으로 연구 결론의 타당성을 인증할 수는 없다.</p>
 <p>쓰기 가능한 장기 프로젝트에서는 Gemini가 <code>.ai-relay/STATE.md</code>에 목표, 버전, 증거, 실패 원인, 다음 행동, 배치를 짧게 정리하도록 했다. 재개할 때는 <code>/claude-team L3 이 프로젝트의 마지막 검증 결과와 현재 파일을 대조하고 이어서 진행해 줘.</code>라고 지시한다. 일회성·읽기 전용 작업에서는 파일을 만들지 않는다.</p>
 <h2 id="measurement">둘 다 혼자 쓸 때보다 적게 쓰는지 확인하기</h2>
 <p><strong>둘 다 줄어들 수 있지만 자동으로 성립하지 않는다.</strong> 각각의 모델이 덜어 낸 작업량이 지시 작성, 답변 읽기, 재확인에 드는 추가 사용량보다 커야 절약된다. 짧은 문제에서는 시작할 때 불러오는 지침과 통신 비용이 더 클 수 있다.</p>
@@ -696,7 +842,19 @@ py -3 -B $guard verify audit-01
 </tbody>
 </table></div>
 <p>실행기는 두 서비스에서 토큰 정보가 제공될 때 Gemini 총괄과 Claude 각 작업자의 관측 토큰을 구분해 표시한다. 수치가 없으면 0으로 간주하지 않는다.</p>
-<p><strong>기존 단독 대비 시험은</strong> TEST-TEAM.cmd를 실행한다. 이 비교는 Gemini와 A Team만 사용하며 두 계정 검사는 CHECK-DUAL.cmd를 쓴다. 필요한 경우 본인 인증 후 시험을 시작한다. 팀이 통과하면 단독 비교까지 포함해 Gemini 두 번과 Claude 두 번의 구독 사용량이 발생한다. 로그인돼 있으면 아래 명령도 같은 시험을 한다.</p>
+<h3>두 구성의 L3 비교시험</h3>
+<p><code>USAGE.cmd</code>는 같은 배치의 실행기와 작업자 기록을 연결한다. 실제 주 담당, GPT 검산 여부, 서비스별 입력·출력·캐시와 미관측을 구분한다. 앱에서만 실행한 작업 및 연결되지 않은 기록은 따로 표시한다. Gemini 사고는 출력에 포함될 수 있으므로 총량에 다시 더하지 않는다.</p>
+<p><code>guard_metrics.py</code>는 작업량과 정답 플래그, 중앙값 외에 표본 20개부터 최근접 순위 p95, 100개부터 p99를 확인한다. 충분한 표본에서 설정한 허용치를 넘는 지연 증가가 있으면 실패한다. 표본 부족은 미측정으로 표시한다. 배치 시간으로 개별 요청의 지연을 단정할 수 없다.</p>
+<p>AI-Relay 폴더에서 다음 명령을 쓴다. Linux에서는 <code>py -3</code>을 <code>python3</code>으로 바꾼다.</p>
+<pre><code class="language-powershell">py -3 -I -B team/paired_study.py --cases
+py -3 -I -B team/paired_study.py --rubric
+</code></pre>
+<p>이 두 명령은 오프라인이다. <strong>실제 분업 시험은 명시적으로 아래 첫 명령을 실행할 때만 시작한다.</strong> 세 서비스 모두에서 사용할 수 있는 가상 과제 6개를 A(Codex 끔)와 B(Codex 자동) 순서를 바꿔 최대 12회 진행한다. 계정의 로그인 상태를 바꾸지 않는다. Gemini 최대 12회, 작업자 최대 30회가 구독 사용량에 반영될 수 있다. 새 결과 폴더를 지정하며 실패 시 자동 재시도하지 않는다. 채점자에게는 <code>blind</code> 폴더만 전달하고 <code>grades.csv</code>의 outcome을 pass, wrong, critical로 채운 뒤 두 번째 명령을 실행한다.</p>
+<pre><code class="language-powershell">py -3 -I -B team/live_study.py --live study-results
+py -3 -I -B team/live_study.py --score study-results
+</code></pre>
+<p>집계에 쓸 <code>pilot.csv</code>와 계정별 관측값은 로컬에 둔다. 직접 채점표를 준비하려면 <code>team/paired_study.py --template pilot.csv</code>로 양식을 만들고 <code>team/paired_study.py pilot.csv</code>로 요약한다. 주 담당 교체, GPT 보조, 미호출을 구분한다. 동일 과제 한 쌍의 차이만으로 구독 한도나 전체 연구 성능을 추정하지 않는다.</p>
+<p><strong>기존 단독 대비 시험은</strong> TEST-TEAM.cmd를 실행한다. 이 비교는 Gemini와 A Team만 사용하며 두 계정 검사는 CHECK-DUAL.cmd를 쓴다. 필요한 경우 본인 인증 후 시험을 시작한다. <code>team/measure.py --paired</code>는 정상 형식 오답에도 대조군을 실행한다. 기술 오류나 거절에는 재전송하지 않는다. 기존 <code>--compare</code>는 팀이 통과하면 단독 비교까지 포함해 Gemini 두 번과 Claude 두 번의 구독 사용량이 발생한다. 로그인돼 있으면 아래 명령도 같은 시험을 한다.</p>
 <pre><code class="language-powershell">Set-Location &quot;$HOME\Documents\AI-Relay&quot;
 py -3 -B .\team\measure.py --compare
 </code></pre>
@@ -937,13 +1095,16 @@ codex.cmd
 <p>이 절은 수동 인계용이다. 별도로 설치한 자동 분업 도구는 <a href="#team">Antigravity 운영 지침</a>을 따른다. 자동 분업 중 Gemini와 Claude Code 호출에는 각각의 사용량이 든다.</p>
 </section>
 <section id="handoff"><h1>AI Relay를 이어서 개선하는 에이전트에게</h1>
+<h2>선택형 Codex 자동 배정</h2>
+<p>Codex CLI에 ChatGPT 구독으로 로그인한 경우 아래의 고정 A+B 규칙보다 이 문단이 우선한다. team/routing.py에서 로컬 배정, 계정별 지원 강도 상한과 대화의 우선순위를 정한다. 세션 훅이나 실행기가 판단하기 어려운 주제는 Gemini가 같은 요청에서 primary를 정한다. 서비스 거절이나 한도는 재배정 사유가 아니다. team/bridge.py와 team/launch.py가 각각 실행과 원장을 검증한다. 로그인 시 dual mixed 일반 배치에서 Astra가 A의 역할을 대신하거나 Opus가 주 담당이고 독립 검산이 필요한 경우 astra_task 한 건을 추가한다. 기본 Claude 전용 설치, 단일 계정과 Carbon 패널은 유지한다. team/codex_peer.py는 ChatGPT 구독과 격리 조건을 확인한다. 프롬프트나 답변을 원장에 쓰지 않는다. 모의 시험은 test_routing.py, test_codex_peer.py, test_launch_astra.py에 있다. 배포 시 SHA256SUMS와 휴대용 ZIP의 DIGEST를 함께 갱신한다.</p>
+<p>L3~5의 Opus 보조 GPT는 독립적인 추가 증거나 사용자 요청이 있을 때만 배정한다. B와 상위 단계의 반증·기준 비교는 유지한다. GPT 강도는 목표와 일치해야 하며 미지원 시 작업자 호출 전 중지한다. 앱의 주 담당은 다음 턴에 성공 원장으로 확인하며 실행기는 호출 직전까지 재개 기록을 보호한다. <code>team/live_study.py --live</code>는 최대 12회 유료 시험이므로 명시적인 시험 요청이 있을 때만 사용한다. <code>team/paired_study.py</code>는 오프라인 평가기다.</p>
 <h2>현재 기본 방식 · Antigravity</h2>
 <p>사용자는 수동 카드 전달보다 <strong>한 번의 지시로 자동 분배 → 실행 → 비교·검증 → 보고</strong>하는 방식을 원한다. <a href="#team">자동 분업 가이드</a>를 먼저 본다. Gemini가 유일한 프로젝트 편집자이며 Claude Code는 각 역할의 결과를 직접 반환한다. 연구용 코드 변경 시 기존 검증을 직접 실행한다. 팀 요청이 명시되거나 이 채팅에서 단계를 켠 경우에만 다른 서비스에 허용된 발췌를 전달한다.</p>
 <ul>
 <li><code>team/SKILL.md</code>가 원본이다. 수정 후 개인 설치본 <code>~/.gemini/config/skills/claude-team/SKILL.md</code>와 비교하고 사용자 변경을 보존한다. MCP는 <code>team/bridge.py</code>를 직접 실행한다. <code>team/agents.json</code>은 Claude 역할 정의다.</li>
 <li><code>RUN-RESEARCH.cmd</code>는 <code>team/launch.py --menu</code>로 연결한다. <code>--new-thread</code>·<code>--resume-thread</code>에서만 <code>thread_runner.py</code>와 <code>continuity.py</code>를 사용한다. 재개 기한은 없다. 폴더·배정·ID·응답·보호 파일 검사를 유지하고 전역 최근 대화를 재개하지 않는다. 요청마다 새 배치를 발급한다. 이 PC의 agy 1.6.6에서 <code>--conversation</code>도 누적 토큰을 보고했다. <code>usage_log.turn_usage</code>로 차이를 구한 후에만 기록한다. 새 CLI 버전은 첫 턴과 후속 턴의 원본 수치로 다시 확인한다.</li>
 <li><code>local_ops.py</code>에서 명확한 상태 조회만 분리한다. <code>focused.py</code>는 <code>--theory</code>와 추가 검산의 임시 에이전트만 만든다. 파일, 검색, 실제 실험이 필요한 연구는 일반 프로젝트에서 처리한다. <code>tools: []</code>여도 이 버전은 동적 MCP를 노출한다. 독립 문제의 스트림과 원장을 함께 검사하고 Carbon 등 추가 검산은 도구 호출을 거절한다. 타임아웃과 정책 거부를 다른 모델로 재전송하지 않는다.</li>
-<li><code>AI_RELAY_COMPACT=1</code>이고 배치 ID가 일치하는 성공 결과에서만 숫자 계측 등 중복분을 뺀다. 답, 근거, 실제 모델과 전체 원장은 보존한다. <code>guard_metrics.py --summary</code>는 전 조건 검증 후 출력만 줄인다. 누락된 실패 사유는 전체 출력에서 확인한다. 실측 근거와 한계는 <code>ANTIGRAVITY.md</code>의 Gemini 토큰 절감 실측 항목을 갱신한다.</li>
+<li>앱의 정상 완료와 <code>AI_RELAY_COMPACT=1</code>로 배치 ID가 일치하는 실행기 성공 결과에서만 숫자 계측 등 중복분을 뺀다. 답, 근거, 실제 모델과 전체 원장은 보존한다. <code>guard_metrics.py --summary</code>는 전 조건 검증 후 출력만 줄인다. 누락된 실패 사유는 전체 출력에서 확인한다. 실측 근거와 한계는 <code>ANTIGRAVITY.md</code>의 Gemini 토큰 절감 실측 항목을 갱신한다.</li>
 <li>현재 <strong>Gemini Neon 한 명이 총괄</strong>한다. <code>dual</code>은 두 계정에 허용된 공개·가상 자료 전용이다. A는 기본 Claude Team, B는 <code>~/.claude-2</code>의 개인 Pro다. A는 기본값을 사용하고 B의 자식 환경에서만 <code>CLAUDE_CONFIG_DIR</code>을 지정한다. 인증 확인과 작업 실행에 같은 프로필을 쓴다. 전역 환경, 로그인, 프로필 파일과 결제 설정은 변경하지 않는다. 원문 자격 증명을 읽거나 저장하지 않는다.</li>
 <li><code>team_plan(level, accounts)</code>와 <code>bridge.validate</code>가 배정을 제한한다. 위임하는 경우 dual L1은 한 명, L2는 한두 명, L3~L5는 정확히 A(analyst/builder/optimizer)와 B(critic/tester) 한 명씩이다. 두 역할을 같은 배치에 넣는다. dual B의 과제는 900자 이내이며 context나 A의 답은 주지 않는다. 단일 <code>A</code>·<code>B</code> 모드는 해당 프로필 한 명만 쓴다. 연결 실패, 한도, 거절을 다른 계정으로 재전송하지 않는다. 팀 회의나 합의는 독립적인 연구 증거가 될 수 없다.</li>
 <li><code>py -3 -I -B team/bridge.py check</code>는 공식 CLI의 로그인 상태만 확인한다. <code>CHECK-DUAL.cmd</code>와 <code>py -3 -I -B team/dual_test.py --live</code>는 두 Claude 계정과 Gemini를 각각 한 번 쓰는 가상 분업 시험이다. <code>TEST-TEAM.cmd</code>는 Claude A와 Gemini의 기존 단독 대비 시험이다. 실제 호출 수, 응답 여부와 수치를 분리해 기록한다.</li>

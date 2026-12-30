@@ -92,6 +92,7 @@ class RunnerTests(unittest.TestCase):
     def test_failed_launch_never_continues(self):
         for code in (1, 3, 4, 130):
             def failure(*args, thread):
+                thread.mark_dispatched()
                 return code
 
             self.assertEqual(self.call(launch=failure), code)

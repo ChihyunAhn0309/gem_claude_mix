@@ -48,7 +48,9 @@ def recommend(task, previous=None):
         return previous
     if FRESH.search(text):
         previous=None
-    systems,science=bool(SYSTEMS.search(text)),bool(SCIENCE.search(text))
+    # "Statistical inference" alone is a statistics question, not an inference server.
+    systems=bool(SYSTEMS.search(re.sub(r"(?i)statistical inference", "", text)))
+    science=bool(SCIENCE.search(text))
     if systems!=science:
         return "opus" if systems else "astra"
     return None if systems and science else previous
@@ -64,10 +66,22 @@ def choose(level,primary,efforts):
         return None
     return next((e for e in reversed(EFFORTS[:EFFORTS.index(requested)+1]) if e in efforts),None)
 
-def policy_prompt(level,choice=None):
+def duplicate_task(left, right):
+    """Reject simple restatements without another model call. Preserve distinct methods and conditions."""
+    def signature(text):
+        text=text.strip().rstrip(".?。？")
+        text=re.sub(r"\b(?:arithmetic\s+average|average|(?:arithmetic\s+)?mean)\b", "mean", text,flags=re.I)
+        text=re.sub(r"^(?:please\s+)?(?:find|calculate|compute|determine)\s+(?:the\s+)?", "", text,flags=re.I)
+        text=re.sub(r"\b(?:the\s+)?(?:two\s+)?(?:values|numbers)\s+", "", text,flags=re.I)
+        text=re.sub(r"평균값?(?:을|를)?\s*(?:구해|계산해|구하|계산하)(?:\s?줘|세요|라|시오)?$", "평균", text)
+        return " ".join(text.split())
+    return signature(left)==signature(right)
+
+
+def policy_prompt(level,choice=None,*,blind=False):
     mode=choice or "choose opus for systems/implementation, astra for math/scientific analysis"
-    peer=(" For opus add astra_task only for useful independent replication." if level==3 else
-          " For opus add a distinct independent astra_task." if level>=4 else "")
+    peer=(" For opus use astra_task only when requested or a different method or falsifier adds evidence beyond B."
+          if level>=3 else "")
     return ("Only for dual mixed non-panel public/synthetic work allowed on Codex, set primary ("+mode+"). Use normal jobs. "
             "Astra primary replaces A; omit astra_task then."+peer+
-            " State primary and applied efforts from the result.")
+            ("" if blind else " State primary and applied efforts from the result."))

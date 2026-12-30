@@ -20,6 +20,9 @@ def _usage(provider, raw):
         # These must be disjoint counters. No cache pricing weights are applied.
         counts = {k: row.get(k) for k in ("input", "output", "cache_read", "cache_write")}
     else:
+        # Older L1 trials recorded only a requested model. They cannot prove
+        # which model actually produced the solo or delegated answer.
+        result["verified"] = bool(model and row.get("observed_model") == model == row.get("requested_model"))
         counts = {"total": row.get("total", row.get("total_tokens"))}
         if "total_tokens" in row and (type(row["total_tokens"]) is not int
                                       or row["total_tokens"] != counts["total"]):
@@ -41,6 +44,8 @@ def _pair(provider, solo, team):
         issues.append("missing_model")
     elif a["model"] != b["model"]:
         issues.append("model_mismatch")
+    if provider == "gemini" and not (a["verified"] and b["verified"]):
+        issues.append("model_unconfirmed")
     if not a["total"] or not b["total"]:
         issues.append("missing_invalid_or_zero_total")
     result = {"solo": a, "team": b, "issues": issues, "lower": None,

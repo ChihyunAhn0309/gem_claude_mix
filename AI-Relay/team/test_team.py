@@ -119,11 +119,51 @@ class Check(unittest.TestCase):
             self.assertEqual(result["verdict"],"inconclusive")
             self.assertEqual(gemini.call_count,1)
 
+    def test_measure_requires_observed_gemini_model_and_sanitizes_counts(self):
+        def stream(model):
+            events=[dict(event="init",conversation_id="private",init={"model":model}),
+                    dict(event="result",result=dict(conversation_id="private",status="SUCCESS",
+                        usage=dict(total_tokens=40,thinking_tokens="private"),response=json.dumps(measure.EXPECTED)))]
+            return subprocess.CompletedProcess([],0,b"\n".join(json.dumps(e).encode() for e in events),b"")
+        settings={"permissions":{"allow":[],"deny":["user_restriction"]},"useG1Credits":False}
+        with patch.object(measure.launch,"session_settings",return_value=settings), \
+                patch.object(b,"invoke",side_effect=[stream(measure.MODEL),stream("other"),stream(None)]) as inv:
+            result=measure.gemini()
+            self.assertTrue(result["pass"])
+            self.assertNotIn("private",json.dumps(result))
+            self.assertEqual(result["gemini"]["observed_model"],measure.MODEL)
+            self.assertIn("stream-json",inv.call_args.args[0])
+            self.assertIn("user_restriction",inv.call_args.args[0][-1])
+            self.assertEqual(measure.gemini()["error"],"gemini_model_changed")
+            self.assertEqual(measure.gemini()["error"],"gemini_model_unconfirmed")
+
+    def test_paired_controls_include_valid_wrong_answers_but_no_retries(self):
+        for text in ("refused", '{"A":[50,33.33],"B":[0,0],"B":[-20,-25]}',
+                     '{"A":[50,33.33],"B":[NaN,-25]}'):
+            self.assertIsNone(measure.grade(text))
+        self.assertIs(measure.grade('{"A":[50,33.33],"B":[0,0]}'),False)
+        def trial(batch=None):
+            if batch:
+                b.delegate({"action":"run","accounts":"A","level":1,"batch":batch,"jobs":[job("analyst")]})
+            return {"pass":False,"completed":completed}
+        def response(*args):
+            proc=fake_response(*args)
+            proc.stdout=proc.stdout.replace(b"private output",b'{\\"A\\":[1,2],\\"B\\":[3,4]}')
+            return proc
+        for paired,completed,expected in ((True,True,2),(True,False,1),(False,True,1)):
+            with patch.object(b,"account_check",return_value={"status":"ready"}),patch.object(b,"AGY",Path(__file__)),\
+                 patch.object(measure,"gemini",side_effect=trial) as lead,patch.object(b,"invoke",side_effect=response) as inv:
+                result=measure.run(not paired,paired=paired)
+                self.assertEqual(result["verdict"],"inconclusive")
+                self.assertEqual(lead.call_count,expected)
+                self.assertEqual(inv.call_count,expected)
+
     def test_team_vs_solo(self):
         def gemini(batch=None):
             if batch:
                 b.delegate({"action":"run","accounts":"A","level":1,"batch":batch,"jobs":[job("analyst")]})
-            return {"pass":True,"gemini":{"model":"one","total":60 if batch else 80}}
+            return {"pass":True,"completed":True,"gemini":{"model":"one","observed_model":"one",
+                    "requested_model":"one","total":60 if batch else 80}}
         def model(*args):
             proc=fake_response(*args)
             prefix,raw=proc.stdout.rsplit(b"\n",1)

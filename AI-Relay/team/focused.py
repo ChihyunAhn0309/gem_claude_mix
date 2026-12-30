@@ -47,7 +47,12 @@ def write_agent(folder, name):
         front, separator, instructions = skill.partition("\n---\n")
         if not separator or "name: claude-team" not in front or "## Verification" not in instructions:
             raise ValueError("Invalid research protocol")
-        body = THEORY_AGENT + instructions.strip() + "\n"
+        # These agents cannot access the project or perform real measurements.
+        shared, section, remainder = instructions.partition("## Project operations\n")
+        _, report, closing = remainder.partition("## Report\n")
+        if not section or not report or not closing.strip():
+            raise ValueError("Incomplete research protocol")
+        body = THEORY_AGENT + shared.strip() + "\n" + report + closing.strip() + "\n"
     else:
         raise ValueError("Unknown relay profile")
     path = Path(folder) / ".agents" / "agents" / (name + ".md")

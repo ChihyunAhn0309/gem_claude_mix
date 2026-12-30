@@ -163,7 +163,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(self.call(*self.args, "--resume-thread")[0],2)
         self.invoke.assert_called_once()
 
-    def test_theory_has_full_protocol_and_scoped_permissions(self):
+    def test_theory_has_shared_protocol_and_scoped_permissions(self):
         self.assertEqual(self.call(*self.args, "--theory")[0], 2)
         self.assertEqual(self.call("4","공개 문제","--theory","--protect","ref.json")[0], 2)
         self.invoke.assert_not_called()
@@ -174,7 +174,12 @@ class LauncherTest(unittest.TestCase):
             path = folder/".agents"/"agents"/(launch.focused.THEORY+".md")
             body = path.read_text(encoding="utf-8")
             self.assertIn("excludeDefaultComponents: true",body)
-            self.assertIn((self.folder/"SKILL.md").read_text(encoding="utf-8").partition("\n---\n")[2].strip(),body)
+            protocol = (self.folder/"SKILL.md").read_text(encoding="utf-8").partition("\n---\n")[2]
+            self.assertIn(protocol.partition("## Project operations")[0].strip(),body)
+            self.assertIn(protocol.partition("## Report")[2].strip(),body)
+            self.assertNotIn("guard_files.py",body)
+            self.assertNotIn("guard_metrics.py",body)
+            self.assertIn("no file operations",body)
             self.assertNotIn("공개 문제",body)
             frames = [json.loads(l) for l in self.stream("gemini-4-neon-xhigh").splitlines()]
             frames[0]["init"]["agent"] = launch.focused.THEORY

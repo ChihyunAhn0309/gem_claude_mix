@@ -9,11 +9,11 @@ import sys
 
 if __package__:
     from . import routing
-    from .levels import PROFILES
+    from .levels import PROFILES, team_plan, PREVIOUS
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import routing
-    from levels import PROFILES
+    from levels import PROFILES, team_plan, PREVIOUS
 
 
 PREFIX = re.compile(r"^/r([1-5]|off)(?=\s|$)", re.ASCII)
@@ -119,7 +119,98 @@ def _owner_path(conversation_id,create,folder=None):
         return None
     return _path((folder or _local_dir()).parent/"chat-primaries",key,create)
 
+def _turn_path(conversation_id,folder,create=False):
+    key=_key({"conversationId":conversation_id})
+    if key:
+        return _path((folder or _local_dir()).parent/"chat-turns",key,create)
+
+
+def _claim_turn(conversation_id,folder,batch,owner,level):
+    """Allow one batch ID per active chat turn. Re-checks of the same tool call are idempotent."""
+    if not isinstance(batch,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{3,64}",batch):
+        return False
+    path=_turn_path(conversation_id,folder,True)
+    key=f"{batch} {owner or '-'} {level} ".encode("ascii")
+    tag=os.urandom(12).hex()
+    try:
+        with path.open("xb") as out:
+            out.write(key+tag.encode("ascii"))
+        return tag
+    except FileExistsError:
+        if not _checked(path,False):
+            return False
+        with path.open("rb") as prev:
+            raw=prev.read(112)
+        if raw.startswith(key) and re.fullmatch(rb"[a-f0-9]{24}",raw[len(key):]):
+            return raw[len(key):].decode("ascii")
+        return False
+
+
+def _verified_workers(data,owner,level):
+    """Check that the ledger is complete before changing follow-up ownership."""
+    jobs=data.get("workers")
+    if not isinstance(jobs,list) or len(jobs)!=data.get("worker_calls"):
+        return False
+    plan=team_plan(level)
+    peer=owner=="opus" and "astra" in data
+    if (peer and level<3) or not plan["min_workers"]<=len(jobs)-int(peer)<=plan["max_workers"]:
+        return False
+    seen=set()
+    for w in jobs:
+        if not isinstance(w,dict) or w.get("status")!="ok" or w.get("tools_allowed") is not False:
+            return False
+        role=w.get("role")
+        spec=plan["roles"].get(role)
+        if role=="peer" and peer or spec and spec["account"]=="A" and owner=="astra":
+            account,model,power="GPT",routing.MODEL,routing.target(level,owner)
+            if data.get("astra")!=dict(mode="peer" if peer else "primary",target=power,effort=power,limited=False):
+                return False
+        elif spec:
+            account,power=spec["account"],spec["effort"]
+            model=PREVIOUS if owner=="astra" else spec["model"]
+        else:
+            return False
+        counts=w.get("tokens")
+        if (w.get("account")!=account or account in seen or w.get("requested_effort")!=power
+                or w.get("requested_model")!=model or not isinstance(counts,dict) or counts.get("model")!=model):
+            return False
+        seen.add(account)
+    return (("GPT" if owner=="astra" else "A") in seen and (level<3 or "B" in seen)
+            and (not peer or "GPT" in seen))
+
+
+def _confirmed_owner(conversation_id,folder):
+    """A pre-tool hook cannot predict success. Read only the bounded local receipt on the next turn."""
+    path=_turn_path(conversation_id,folder)
+    if not path or not _checked(path,False):
+        return None
+    with path.open("rb") as stream:
+        match=re.fullmatch(rb"([a-zA-Z0-9_-]{3,64}) (opus|astra) ([1-5]) ([a-f0-9]{24})",stream.read(112))
+    if not match:
+        return None
+    batch,owner,level,tag=(v.decode("ascii") for v in match.groups())
+    directory=path.parent.parent/"runs"
+    receipt=directory/("batch-"+batch.lower()+".json")
+    if not _checked(directory,True) or not _checked(receipt,False):
+        return None
+    with receipt.open("rb") as stream:
+        data=json.loads(stream.read(65537),object_pairs_hook=_unique)
+    if (isinstance(data,dict) and data.get("batch")==batch and data.get("source")=="app"
+            and data.get("status")=="ok" and data.get("primary")==owner
+            and data.get("level")==int(level) and data.get("accounts")=="dual"
+            and data.get("turn_tag")==tag and data.get("opus")=="mixed" and data.get("panel") is False
+            and _verified_workers(data,owner,int(level))):
+        return owner
+    return None
+
+
 def previous_primary(conversation_id,folder=None):
+    try:
+        pending=_confirmed_owner(conversation_id,folder)
+        if pending:
+            return pending
+    except (OSError,ValueError,TypeError,RecursionError):
+        pass
     try:
         value=_read(_owner_path(conversation_id,False,folder))
         return {1:"opus",2:"astra"}.get(value)
@@ -181,6 +272,7 @@ def _route(target, level, conversation_id=None, text="", folder=None):
         return _deny("The panel needs /r4 or /r5. No automatic escalation.")
     effort = PROFILES[level][5]
     changes = {"level":level,"claude_effort":effort}
+    owner=None
     if (conversation_id and args.get("action")=="run" and args.get("accounts")=="dual"
             and args.get("opus","mixed")=="mixed" and not args.get("panel") and routing.enabled()):
         preference=routing.recommend(text,previous_primary(conversation_id,folder))
@@ -189,10 +281,13 @@ def _route(target, level, conversation_id=None, text="", folder=None):
             return _deny("Invalid research primary.")
         if (owner=="astra" or level<3) and "astra_task" in args:
             return _deny("Unexpected independent task for this assignment.")
-        if owner=="opus" and level>=4 and not args.get("astra_task"):
-            return _deny("Missing independent Astra assignment. No duplicate batch.")
         changes["primary"]=owner
-        remember_primary(conversation_id,owner,folder)
+    if conversation_id and args.get("action")=="run" and "batch" in args:
+        tag=_claim_turn(conversation_id,folder,args["batch"],owner,level)
+        if not tag:
+            return _deny("One batch per user turn. Check the previous result. Do not retry.")
+        if owner:
+            changes["turn_tag"]=tag
     if type(args.get("level")) is int and all(args.get(k)==v for k,v in changes.items()):
         return {}
     if field == "direct":
@@ -229,6 +324,14 @@ def handle(payload, folder=None):
         folder = folder if folder is not None else _local_dir()
         path = _path(folder,key,
                      bool(event=="PreInvocation" and choice and choice!="off"))
+        if event=="PreInvocation":
+            pending=_turn_path(payload["conversationId"],folder)
+            if pending and _checked(pending,False):
+                if choice!="off":
+                    confirmed=previous_primary(payload["conversationId"],folder)
+                    if confirmed:
+                        remember_primary(payload["conversationId"],confirmed,folder)
+                pending.unlink()
         if choice=="off":
             if target:
                 return _deny(OFF)

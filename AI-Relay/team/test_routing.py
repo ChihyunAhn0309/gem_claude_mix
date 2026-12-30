@@ -41,7 +41,7 @@ class Routes(unittest.TestCase):
                 del os.environ[key]
         self.enterContext(patch.object(r,"DISABLED",self.root/"off"))
         self.login=self.enterContext(patch.object(r,"logged_in",return_value=True))
-        self.enterContext(patch.object(b,"LEDGER",self.root/"runs"))
+        self.enterContext(patch.object(b,"LEDGER",self.root/"AI-Relay"/"runs"))
         self.api=Mock()
         self.api.capabilities.return_value={"model":r.MODEL,"efforts":list(r.EFFORTS),"status":"ready"}
         self.api.run.side_effect=fake_astra
@@ -110,10 +110,45 @@ class Routes(unittest.TestCase):
         h.handle(event("/r3"))
         args=jobs(primary="astra")
         self.assertIn("choose opus",str(h.handle(event("두 관측치 비교"))))
-        self.assertEqual(h.handle(tool("두 관측치 비교",args))["overwrite"]["primary"],"astra")
+        change=h.handle(tool("두 관측치 비교",args))["overwrite"]
+        self.assertEqual(change["primary"],"astra")
+        args.update(change)
+        self.assertIsNone(h.previous_primary(ONE))
+        b.delegate(args)
         self.assertEqual(h.previous_primary(ONE),"astra")
 
+    def test_shared_batch_id_cannot_confirm_other_chats_or_incomplete_results(self):
+        prompt="/r5 통계 분석"
+        args=jobs(5,"astra",batch="common")
+        for cid in (ONE,TWO):
+            h.handle(event(prompt,cid))
+        first=h.handle(tool(prompt,args,chat=ONE))["overwrite"]
+        second=h.handle(tool(prompt,args,chat=TWO))["overwrite"]
+        self.assertNotEqual(first["turn_tag"],second["turn_tag"])
+        self.assertNotIn("turn_tag",b.delegate(dict(args,**first)))
+        self.assertEqual(h.previous_primary(ONE),"astra")
+        self.assertIsNone(h.previous_primary(TWO))
+        path=b.ledger_file("common")
+        data=json.loads(path.read_bytes())
+        data["workers"]=data["workers"][:1]
+        data["worker_calls"]=1
+        path.write_text(json.dumps(data))
+        self.assertIsNone(h.previous_primary(ONE))
+
+    def test_failed_preflight_and_second_batch_do_not_replace_owner(self):
+        h.remember_primary(ONE,"opus")
+        h.handle(event("/r4 통계 분석"))
+        args=jobs(4,"astra")
+        h.handle(tool("/r4 통계 분석",args))
+        self.api.capabilities.return_value["status"]="login_required"
+        self.assertEqual(b.delegate(args)["worker_calls"],0)
+        self.assertEqual(h.previous_primary(ONE),"opus")
+        self.assertEqual(h.handle(tool("/r4 통계 분석",jobs(4,"astra",batch="another")))["decision"],"deny")
+        self.assertIn("primary (opus)",str(h.handle(event("이어서"))))
+        self.assertNotIn("decision",h.handle(tool("이어서",jobs(4,"opus",batch="nextturn"))))
+
     def test_classification_and_continuity(self):
+        self.assertEqual(r.recommend("statistical inference"),"astra")
         self.assertEqual(r.recommend("/r3 LLM 사전학습 연구 가설 분석"),"astra")
         self.assertEqual(r.recommend("같은 모델의 GPU 성능도 비교", "astra"),"astra")
         self.assertEqual(r.recommend("새 연구 inference engine", "astra"),"opus")
@@ -126,13 +161,59 @@ class Routes(unittest.TestCase):
         self.api.capabilities.assert_not_called()
         self.api.run.assert_not_called()
 
+    def test_no_gpt_preflight_for_locked_claude_only_turn(self):
+        self.login.return_value=False
+        data=jobs(batch="claude-only")
+        with patch.dict(os.environ,AI_RELAY_BATCH=data["batch"],AI_RELAY_PRIMARY="opus"):
+            self.assertEqual(b.delegate(data)["worker_calls"],2)
+            self.assertRaises(ValueError,b.delegate,dict(data,astra_task="Check units"))
+        self.api.run.assert_not_called()
+
     def test_limited_plan_is_visible_and_does_not_upgrade(self):
         self.api.capabilities.return_value["efforts"]=["low","high","ultra"]
         data=b.delegate(jobs(5,"astra"))
         self.assertEqual(data["astra"],dict(mode="primary",limited=True,target="max",effort="high"))
-        self.assertEqual(self.api.run.call_args.args[1],"high")
+        self.assertEqual(data["status"],"effort_unavailable")
+        self.assertEqual(data["worker_calls"],0)
+        self.api.run.assert_not_called()
+        self.claude.assert_not_called()
+        self.accounts.assert_not_called()
         self.assertEqual(r.choose(3,"opus",["low","high"]),"low")
         self.assertIsNone(r.choose(3,"opus",["high"]))
+
+    def test_optional_helper_preserves_independent_review_across_levels(self):
+        for level in (3,4,5):
+            args=jobs(level)
+            args.pop("astra_task",None)
+            record=b.delegate(args)
+            self.assertEqual([w["account"] for w in record["workers"]],["A","B"])
+            self.assertEqual(record["status"],"ok")
+            self.assertNotIn("astra",record)
+            self.assertNotIn("input_chars",b._mcp_result(record)["workers"][0])
+            self.assertIn("input_chars",record["workers"][0])
+        self.api.capabilities.assert_not_called()
+        self.api.run.assert_not_called()
+
+    def test_distinct_peer_and_separate_timeouts(self):
+        duplicate="Compute the arithmetic average of the two values 1 and 3."
+        with self.assertRaises(ValueError):
+            b.delegate(jobs(5,"opus",astra_task=duplicate))
+        self.assertTrue(r.duplicate_task("1과 3의 평균을 구해줘","1과 3의 평균을 계산하세요."))
+        for x,y in (("Calculate 5!","Calculate 5"),("10 MB/s","10 Mb/s"),("P(X > x)","P(x > X)")):
+            self.assertFalse(r.duplicate_task(x,y))
+        self.assertFalse(r.duplicate_task("mean of -1 and 3","mean of 1 and 3"))
+        self.assertFalse(r.duplicate_task("mean of 1 and 3","bootstrap mean of 1 and 3"))
+        self.assertFalse(r.duplicate_task("mean of 1 and 3","mean of 1 and 3 in log space"))
+        b.delegate(jobs(5,"astra",claude_effort="low"))
+        self.assertEqual(self.api.run.call_args.args[2],1200)
+        self.assertEqual(self.claude.call_args.args[3],150)
+
+    def test_quarantined_counters_and_no_text(self):
+        self.api.run.side_effect=lambda *a:dict(fake_astra(*a),status="quarantined",answer="never repeat me")
+        data=b.delegate(jobs(4,"astra"))
+        self.assertEqual(data["status"],"partial")
+        self.assertEqual(data["workers"][0]["tokens"]["input"],10)
+        self.assertNotIn("never repeat",str(data))
 
     def test_no_retry_no_substitution_on_unavailable_or_refusal(self):
         self.api.capabilities.return_value["status"]="login_required"

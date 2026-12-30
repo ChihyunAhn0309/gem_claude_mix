@@ -241,14 +241,124 @@ class ContinuityTests(unittest.TestCase):
         for mode in ("fresh", "resume"):
             self.seed()
             handle = self.open(mode)
+            handle.mark_dispatched()
             handle.close()
             self.assertRaises(ValueError, handle.commit, self.conversation)
-            self.assertRaises(ValueError, self.open, "resume")
+            with self.assertRaisesRegex(ValueError, "STATE.md"):
+                self.open("resume")
         self.seed()
         active = self.open("resume")
+        active.mark_dispatched()
         self.assertRaises(ValueError, active.commit, str(uuid.uuid4()))
         active.close()
         self.assertRaises(ValueError, self.open, "resume")
+
+    def test_preflight_close_preserves_exact_pointer_even_on_fresh_request(self):
+        pointer = self.seed()
+        before = pointer.read_bytes()
+        for mode in ("fresh", "resume"):
+            handle = self.open(mode)
+            self.assertFalse(handle.dispatched)
+            handle.close()
+            self.assertRaises(ValueError, handle.mark_dispatched)
+            self.assertEqual(pointer.read_bytes(), before)
+            self.assertFalse(pointer.with_suffix(".checkpoint").exists())
+        self.assertEqual(self.open("resume").conversation, self.conversation)
+
+    def test_interruption_retains_metadata_but_cannot_resume_unverified_remote(self):
+        pointer = self.seed()
+        previous = json.loads(pointer.read_bytes())
+        active = self.open("resume")
+        active.mark_dispatched()
+        self.assertTrue(active.dispatched)
+        self.assertRaises(ValueError, active.mark_dispatched)
+        active.close()
+        checkpoint = pointer.with_suffix(".checkpoint").read_bytes()
+        self.assertNotIn(self.conversation.encode(), checkpoint)
+        self.assertNotIn(b"private-research", checkpoint)
+        record = json.loads(checkpoint)
+        self.assertEqual(record.pop("checksum"), reuse._hash(record))
+        self.assertEqual(record["saved"], previous["saved"])
+        self.assertEqual(record["route"], previous["route"])
+        self.assertEqual(record["project"], previous["project"])
+        self.assertRaises(ValueError, reuse._read, checkpoint, reuse._binding(self.folder, self.plan))
+        with self.assertRaisesRegex(ValueError, "마지막 성공 시각 .* UTC.*STATE.md"):
+            reuse.resume_level(self.folder)
+        with self.assertRaisesRegex(ValueError, "STATE.md"):
+            self.open("resume")
+        replacement = self.open()
+        replacement.mark_dispatched()
+        new_id = str(uuid.uuid4())
+        replacement.commit(new_id)
+        replacement.close()
+        self.assertEqual(self.open("resume").conversation, new_id)
+        self.assertEqual(pointer.with_suffix(".checkpoint").read_bytes(), checkpoint)
+
+    def test_invalid_checkpoint_neither_reopens_remote_nor_reports_untrusted_data(self):
+        pointer = self.seed()
+        active = self.open("resume")
+        active.mark_dispatched()
+        active.close()
+        path = pointer.with_suffix(".checkpoint")
+        for invalid in (b"bad", b'{"saved":"private"}', b"[]" * 500):
+            path.write_bytes(invalid)
+            with self.assertRaises(ValueError) as error:
+                self.open("resume")
+            self.assertEqual(str(error.exception), reuse.RECOVERY_NOTICE)
+
+    def test_failed_pending_write_restores_previous_verified_pointer(self):
+        pointer = self.seed()
+        before = pointer.read_bytes()
+        active = self.open("resume")
+        with patch.object(os, "fsync", side_effect=[None, OSError, None]):
+            self.assertRaises(ValueError, active.mark_dispatched)
+        self.assertFalse(active.dispatched)
+        active.close()
+        self.assertEqual(pointer.read_bytes(), before)
+        self.assertEqual(self.open("resume").conversation, self.conversation)
+
+    def test_failed_checkpoint_does_not_consume_verified_pointer(self):
+        pointer = self.seed()
+        before = pointer.read_bytes()
+        active = self.open("resume")
+        with patch.object(os, "replace", side_effect=OSError):
+            self.assertRaises(ValueError, active.mark_dispatched)
+        self.assertFalse(active.dispatched)
+        active.close()
+        self.assertEqual(pointer.read_bytes(), before)
+        self.assertEqual(list(self.directory.iterdir()), [pointer])
+        self.assertEqual(self.open("resume").conversation, self.conversation)
+
+    def test_auto_resume_uses_saved_level_and_rechecks_other_settings(self):
+        self.assertRaises(ValueError, reuse.resume_level, self.folder)
+        self.assertFalse(self.directory.exists())
+        for level in levels.PROFILES:
+            options = dict(lead="carbon", opus="55", panel=level >= 4, claude_effort="high")
+            plan = levels.team_plan(level, "dual", **options)
+            handle = self.open(plan=plan)
+            handle.commit(self.conversation, {"total_tokens": 27})
+            handle.close()
+            pointer = next(self.directory.glob("*.json"))
+            before = pointer.read_bytes()
+            self.assertEqual(reuse.resume_level(self.folder, "dual", **options), level)
+            self.assertRaises(ValueError, reuse.resume_level, self.folder)
+            self.assertRaises(ValueError, reuse.resume_level, self.other)
+            self.assertRaises(ValueError, reuse.resume_level, self.folder, "A")
+            self.assertEqual(before, pointer.read_bytes())
+            handle = self.open("resume", plan=plan)
+            self.assertRaises(ValueError, reuse.resume_level, self.folder, "dual", **options)
+            self.assertEqual(handle.previous_usage, {"total_tokens": 27})
+            handle.close()
+
+    def test_auto_resume_migrates_only_recognized_legacy_profiles(self):
+        for route, level in ((_OLD_MAX, 5), (_OLD_XHIGH, 4), (_L4_XHIGH_26K, 4)):
+            pointer = self.write_history(1, route)
+            before = pointer.read_bytes()
+            self.assertEqual(reuse.resume_level(self.folder), level)
+            self.assertEqual(before, pointer.read_bytes())
+        pointer.write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "손상"):
+            reuse.resume_level(self.folder)
 
     def test_reject_noncanonical_ids_and_corrupt_files(self):
         for bad in [None, "", "not-an-id", " " + self.conversation, "A"*32, str(uuid.UUID(int=0)),
@@ -309,6 +419,7 @@ class ContinuityTests(unittest.TestCase):
     def test_failed_save_invalidates_old_pointer(self):
         self.seed()
         active = self.open("resume")
+        active.mark_dispatched()
         with patch.object(os, "fsync", side_effect=OSError):
             self.assertRaises(ValueError, active.commit, self.conversation)
         active.close()

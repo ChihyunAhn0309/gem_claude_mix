@@ -42,6 +42,61 @@ class GuardTests(unittest.TestCase):
         row = self.run_guard(data(case()), b, 0)["cases"][0]
         self.assertEqual(row["throughput_gain_pct"], 50)
         self.assertAlmostEqual(row["time_increase_pct"], -100 / 3)
+        self.assertEqual(row["sample_count"], 3)
+        for name, minimum in (("p95", 20), ("p99", 100)):
+            self.assertEqual(row["percentiles"][name],
+                             {"status": "insufficient_samples", "min_samples": minimum})
+
+    def test_fast_median_does_not_hide_p99_regression(self):
+        a = data(case(times=[10] * 100))
+        b = data(case(times=[500] * 5 + [9] * 95))
+        row = self.run_guard(a, b, 1)["cases"][0]
+        self.assertEqual(row["time_increase_pct"], -10)
+        self.assertTrue(row["regression"])
+        self.assertFalse(row["percentiles"]["p95"]["regression"])
+        self.assertEqual(row["percentiles"]["p99"], {
+            "status": "measured", "baseline_ms": 10, "candidate_ms": 500,
+            "time_increase_pct": 4900, "regression": True,
+        })
+        short = self.run_guard(a, b, 1, "--summary")
+        self.assertEqual(short["worst_slowdown"], row)
+        self.assertEqual(short["percentiles"]["p99"]["regressions"], 1)
+        self.assertEqual(short["regression_count"], 1)
+
+    def test_nearest_rank_and_minimum_resolution(self):
+        for n in (19, 20, 21, 99, 100, 101):
+            timings = data(case(times=range(n, 0, -1)))
+            tails = self.run_guard(timings, timings, 0)["cases"][0]["percentiles"]
+            for name, minimum in (("p95", 20), ("p99", 100)):
+                if n < minimum:
+                    self.assertEqual(tails[name]["status"], "insufficient_samples")
+                    self.assertNotIn("regression", tails[name])
+                else:
+                    self.assertEqual(tails[name]["status"], "measured")
+                    self.assertEqual(tails[name]["candidate_ms"], n - n // minimum)
+                    self.assertFalse(tails[name]["regression"])
+
+    def test_p95_tolerance_uses_exact_decimals(self):
+        a = data(case(times=[0.2] * 20))
+        b = data(case(times=[0.22] * 2 + [0.1] * 18))
+        self.run_guard(a, b, 0, "--tolerance-pct", "10")
+        short = self.run_guard(a, b, 1, "--tolerance-pct", "9.999999999999999999", "--summary")
+        self.assertEqual(short["percentiles"]["p95"]["regressions"], 1)
+        self.assertEqual(short["percentiles"]["p99"]["unmeasured"], 1)
+        self.assertEqual(short["worst_slowdown"]["candidate_median_ms"], 0.1)
+
+    def test_multiple_conditions_count_tail_failures_once_per_case(self):
+        a = data(case("ordinary"), case("small", [10] * 20), case("large", [10] * 100))
+        b = data(case("large", [8] * 90 + [20] * 10), case("small", [13] * 20),
+                 case("ordinary", [14] * 3))
+        short = self.run_guard(a, b, 1, "--summary")
+        self.assertEqual(short["failed_count"], 3)
+        self.assertEqual(short["regression_count"], 3)
+        self.assertEqual(short["worst_slowdown"]["case_index"], 3)
+        self.assertEqual(short["percentiles"]["p95"],
+                         {"min_samples": 20, "measured": 2, "unmeasured": 1, "regressions": 2})
+        self.assertEqual(short["percentiles"]["p99"],
+                         {"min_samples": 100, "measured": 1, "unmeasured": 2, "regressions": 1})
 
     def test_no_offset_and_order_independence(self):
         a = data(case(), case("slow"))
@@ -86,6 +141,10 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(short, {
             "view": "summary", "pass": False, "tolerance_pct": 2.0,
             "case_count": 1000, "failed_count": 10, "regression_count": 8, "incorrect_count": 3,
+            "percentiles": {
+                "p95": {"min_samples": 20, "measured": 0, "unmeasured": 1000, "regressions": 0},
+                "p99": {"min_samples": 100, "measured": 0, "unmeasured": 1000, "regressions": 0},
+            },
             "worst_slowdown": full["cases"][-1],
             "first_failures": [full["cases"][i-1] for i in (1, 2, 993, 994, 995)],
             "omitted_failure_count": 5,

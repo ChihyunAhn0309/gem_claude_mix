@@ -57,7 +57,8 @@ TOOL = {
         "panel":{"type":"boolean","description":"Extra Gemini reviewer only in dual L4 or L5 when requested, requires peer_task for run."},
         "peer_task":{"type":"string","maxLength":900,"description":"One independent public/synthetic question for the second Gemini in panel mode, separate from jobs."},
         "primary":{"type":"string","enum":["opus","astra"],"description":"Enabled Astra routing only, dual mixed non-panel. Astra replaces A, B stays an independent critic. Set from trusted user or hook only."},
-        "astra_task":{"type":"string","maxLength":900,"description":"Only with primary opus. Distinct standalone public/synthetic GPT replication, optional L3, required L4/5. No answers, paths or context."},
+        "astra_task":{"type":"string","maxLength":900,"description":"Only with primary opus. Distinct standalone public/synthetic GPT replication, optional L3-5, only a distinct method or falsifier. No answers, paths or context."},
+        "turn_tag":{"type":"string","pattern":"^[a-f0-9]{24}$","description":"Local hook only. Omit."},
         "batch":{"type":"string","description":"Required for run. Unique 3-64 ASCII letters, digits, - or _."},
         "jobs":{"type":"array","minItems":1,"maxItems":2,"items":{
             "type":"object","additionalProperties":False,"required":["role","task"],
@@ -201,12 +202,15 @@ PRIVATE_DETAIL=re.compile(
 )
 
 def validate(args):
-    if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task","primary","astra_task"}-OPTIONS or
+    if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task","primary","astra_task","turn_tag"}-OPTIONS or
         args.get("action")!="run" or "batch" not in args or "jobs" not in args):
         raise ValueError("expected action run, accounts, batch, jobs and optional level")
     plan=profile(args)
     if not isinstance(args["batch"],str) or not re.fullmatch(BATCH,args["batch"]):
         raise ValueError("invalid batch")
+    if "turn_tag" in args and (os.environ.get("AI_RELAY_BATCH") or not isinstance(args["turn_tag"],str)
+            or not re.fullmatch(r"[a-f0-9]{24}",args["turn_tag"])):
+        raise ValueError("invalid local turn tag")
     if os.environ.get("AI_RELAY_BATCH",args["batch"]) != args["batch"]:
         raise ValueError("wrong batch for this session")
     jobs=args["jobs"]
@@ -244,7 +248,10 @@ def validate(args):
     if "primary" in args or "astra_task" in args or fixed:
         default="opus" if fixed=="auto" else fixed
         primary=args.get("primary",default)
-        if primary not in ("opus","astra") or not routing.eligible(plan):
+        locked_claude=(fixed in ("opus","auto") and primary=="opus" and "astra_task" not in args
+                       and os.environ.get("AI_RELAY_BATCH")==args["batch"] and plan["accounts"]=="dual"
+                       and plan["opus"]=="mixed" and not plan["panel"])
+        if primary not in ("opus","astra") or not (locked_claude or routing.eligible(plan)):
             raise ValueError("automatic research requires enabled dual mixed mode without a panel")
         if not any(plan["roles"][r]["account"]=="A" for r in roles):
             raise ValueError("automatic assignment needs one primary job")
@@ -252,11 +259,9 @@ def validate(args):
             task=args["astra_task"]
             if (primary!="opus" or plan["level"]<3 or not isinstance(task,str) or not task.strip()
                     or len(task)>900 or SECRET.search(task) or PRIVATE_DETAIL.search(task)
-                    or any(" ".join(task.split()).casefold()==" ".join(j["task"].split()).casefold() for j in jobs)):
+                    or any(routing.duplicate_task(task,j["task"]) for j in jobs)):
                 raise ValueError("expected distinct public astra_task in Opus L3-5 only")
             total+=len(task)
-        elif primary=="opus" and plan["level"]>=4:
-            raise ValueError("missing independent astra_task")
         plan["primary"]=primary
         if primary=="astra":
             for spec in plan["roles"].values():
@@ -459,9 +464,9 @@ def astra_worker(job,plan):
             "tools_allowed":False,"input_chars":len(job["task"])+len(job.get("context","")),
             "context_chars":len(job.get("context","")),"tokens":None,"status":"codex_failed"}
     try:
-        data=astra_adapter().run(job,effort,plan["timeout"])
+        data=astra_adapter().run(job,effort,PROFILES[plan["level"]][4])
         state=data.get("status")
-        if state!="ok":
+        if state not in ("ok","quarantined"):
             if isinstance(state,str) and re.fullmatch(r"[a-z_]{2,48}",state):
                 result["status"]=state
             return result
@@ -472,12 +477,13 @@ def astra_worker(job,plan):
             result["status"]="model_unconfirmed"
         elif not usage_total(counts):
             result["status"]="usage_unconfirmed"
-        elif (not isinstance(text,str) or not text.strip() or len(text)>24000 or
-              SECRET.search(text) or PRIVATE_DETAIL.search(text) or UNTRUSTED.search(text)):
-            result["status"]="quarantined"
         else:
-            result.update(status="ok",answer=text,tokens={k:counts[k] for k in
-                          ("model","input","output","cache_read","cache_write")})
+            result["tokens"]={k:counts[k] for k in ("model","input","output","cache_read","cache_write")}
+            if (state=="quarantined" or not isinstance(text,str) or not text.strip() or len(text)>24000 or
+                    SECRET.search(text) or PRIVATE_DETAIL.search(text) or UNTRUSTED.search(text)):
+                result["status"]="quarantined"
+            else:
+                result.update(status="ok",answer=text)
     except (OSError,ValueError,TypeError,AttributeError,KeyError,subprocess.SubprocessError):
         pass
     return result
@@ -496,10 +502,11 @@ def plan_assignment(args,plan):
             return jobs,"codex_not_ready"
         target=routing.target(plan["level"],primary)
         chosen=routing.choose(plan["level"],primary,caps.get("efforts"))
-        if not chosen:
-            return jobs,"effort_unavailable"
         plan["astra"]={"mode":"primary" if primary=="astra" else "peer",
                       "target":target,"effort":chosen,"limited":chosen!=target}
+        if chosen!=target:
+            # Do not spend the rest of the batch on a weaker, unrequested plan.
+            return jobs,"effort_unavailable"
     return jobs,None
 
 def is_gpt(job,plan):
@@ -518,30 +525,37 @@ def delegate(args):
     if file.exists():
         return {"status":"duplicate_batch_no_retry","batch":batch,"worker_calls":0}
     jobs,problem=plan_assignment(args,plan)
-    if problem:
-        return {"status":problem,"batch":batch,"primary":plan["primary"],"worker_calls":0}
-    auth=({"status":"ready"} if all(is_gpt(j,plan) for j in jobs) else
-          account_check("B" if plan.get("primary")=="astra" else plan["accounts"]))
-    if auth["status"]!="ready":
-        return {**auth,"batch":batch,"accounts":plan["accounts"],"level":plan["level"],"worker_calls":0}
+    if not problem:
+        auth=({"status":"ready"} if all(is_gpt(j,plan) for j in jobs) else
+              account_check("B" if plan.get("primary")=="astra" else plan["accounts"]))
+        if auth["status"]!="ready":
+            return {**auth,"batch":batch,"accounts":plan["accounts"],"level":plan["level"],"worker_calls":0}
     if plan["panel"]:
         if __package__:
             from .gemini_peer import run_peer
         else:
             from gemini_peer import run_peer
     LEDGER.mkdir(parents=True,exist_ok=True)
-    meta={"batch":batch,"started":dt.datetime.now(dt.timezone.utc).isoformat(),
+    source=("test" if re.fullmatch(r"(?:trial-[a-f0-9]{14}(?:-solo)?|dualtest-[a-f0-9]{32})",batch)
+            else "launcher" if os.environ.get("AI_RELAY_BATCH") else "app")
+    meta={"batch":batch,"source":source,"started":dt.datetime.now(dt.timezone.utc).isoformat(),
           "level":plan["level"],"accounts":plan["accounts"],"verification":"not_verified",
           "lead":plan["lead"],"opus":plan["opus"],"panel":plan["panel"],
           "status":"started","roles":[j["role"] for j in jobs]}
+    if "turn_tag" in args:
+        meta["turn_tag"]=args["turn_tag"]
     for k in ("primary","astra"):
         if k in plan:
             meta[k]=plan[k]
+    if problem:
+        meta.update(status=problem,worker_calls=0,workers=[])
     try:
         with file.open("x",encoding="utf8") as out:
             json.dump(meta,out)
     except FileExistsError:
         return {"status":"duplicate_batch_no_retry","batch":batch,"worker_calls":0}
+    if problem:
+        return meta
     def dispatch(job):
         if is_gpt(job,plan):
             return astra_worker(job,plan)
@@ -572,15 +586,17 @@ def delegate(args):
     tmp.write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf8")
     tmp.replace(file)
     response=dict(meta,workers=results)
+    response.pop("turn_tag",None)
     if extra:
         response["peer"]=peer
     return response
 
 def _mcp_result(data):
-    """The launcher already reads counters from the ledger. Keep the original intact."""
+    """Only omit redundant success counters already stored in the local ledger."""
     batch=os.environ.get("AI_RELAY_BATCH")
-    if (os.environ.get("AI_RELAY_COMPACT")!="1" or not batch or
-            data.get("batch")!=batch or data.get("status")!="ok"):
+    app=(not batch and data.get("source")=="app" and os.environ.get("AI_RELAY_COMPACT","1")=="1")
+    compact=(batch and data.get("batch")==batch and os.environ.get("AI_RELAY_COMPACT")=="1")
+    if data.get("status")!="ok" or not (app or compact):
         return data
 
     def compact_worker(worker):

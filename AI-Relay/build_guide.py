@@ -1,6 +1,7 @@
 """Render the local reading guide from the editable Markdown sources."""
 from pathlib import Path
 import re
+from urllib.parse import quote
 from markdown_it import MarkdownIt
 
 ROOT = Path(__file__).resolve().parent
@@ -51,6 +52,8 @@ for filename, slug, _ in sources:
     body = md.render((ROOT / filename).read_text(encoding="utf-8"))
     for name, anchor, _ in sources:
         body = body.replace(f'href="{name}"', f'href="#{anchor}"')
+    body = body.replace('href="ANTIGRAVITY.md#'+quote("사용-예")+'"', 'href="#team-example"')
+    body = body.replace("<h3>사용 예</h3>", '<h3 id="team-example">사용 예</h3>')
     body = body.replace("<h2>Plus를", '<h2 id="trial">Plus를')
     body = body.replace("<h2>둘 다", '<h2 id="measurement">둘 다')
     body = body.replace("<h2>Gemini 토큰 절감 실측", '<h2 id="savings">Gemini 토큰 절감 실측')
@@ -69,5 +72,5 @@ for href in re.findall(r'href="([^"]+)"', page):
         assert f'id="{href[1:]}"' in page, href
     elif not href.startswith("https://"):
         assert (ROOT / href).is_file(), href
-(ROOT / 'GUIDE.html').write_text(page, encoding="utf-8")
+(ROOT / 'GUIDE.html').write_text(page, encoding="utf-8", newline="\n")
 print("GUIDE.html - local links checked")

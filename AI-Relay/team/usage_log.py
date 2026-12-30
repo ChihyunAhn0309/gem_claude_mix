@@ -1,6 +1,6 @@
 """Offline Gemini lead usage by batch. Difference cumulative agy counters before recording."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import datetime as dt
 import json
 import os
@@ -25,6 +25,11 @@ OUTCOMES = {"complete": "완료", "unverified": "미검증", "failed": "실패",
             "interrupted": "중단", "unknown": "결과 미확인"}
 MODELS = {f"gemini-4-{m}-{e}" for m, n in (("neon", 4), ("carbon", 3)) for e in EFFORTS[:n]}
 UTC = dt.timezone.utc
+SOURCES = {"launcher": "실행기", "app": "앱", "test": "시험", "unknown": "출처 미확인"}
+WORKER_COUNTERS = ("input", "output", "cache_read", "cache_write")
+READ_ERRORS = (OSError, KeyError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
+STATUSES = {"ok": "정상", "failed": "실패", "partial": "부분 실패", "started": "종료 미확인",
+            "effort_unavailable": "사전 중단", "codex_not_ready": "사전 중단"}
 
 
 def _root():
@@ -46,6 +51,7 @@ def _validate(row):
     if (not isinstance(row, dict) or type(row["level"]) is not int or not 1 <= row["level"] <= 6
             or row["gemini_model"] not in MODELS or type(row["resumed"]) is not bool
             or type(row.get("theory", False)) is not bool
+            or row.get("study_arm") not in (None,"A","B")
             or row.get("accounts", "unknown") not in ACCOUNTS
             or row.get("opus", "unknown") not in OPUS
             or row.get("outcome", "unknown") not in OUTCOMES
@@ -97,6 +103,8 @@ def record(batch: str, plan: dict, usage: dict | None, *, resumed: bool = False,
                "accounts": plan.get("accounts", "unknown"), "opus": plan.get("opus", "unknown"),
                "outcome": outcome,
                "resumed": resumed, "theory": theory, "usage": {k: (usage or {}).get(k) for k in COUNTERS}}
+        if plan.get("study_arm"):
+            row["study_arm"]=plan["study_arm"]
         for role in ("analyst", "critic"):
             row[role] = roles.get(role, {}).get("effort", plan.get("claude_effort"))
         _validate(row)
@@ -123,19 +131,50 @@ def _read(path):
     return json.loads(path.read_bytes())
 
 
-def _peer(batch, row):
-    """A missing or inconclusive panel entry stays unknown, including on partial runs."""
-    lead = row["gemini_model"].split("-")[2]
-    expected = "gemini-4-carbon-high" if lead == "neon" else "gemini-4-neon-xhigh"
+def _ledgers(now):
+    """Index by canonical batch, never a prompt, working directory or timestamp."""
+    root = bridge.LEDGER
+    found = {}
+    invalid = 0
+    if _linked(root.parent) or _linked(root):
+        return found, 0, ["작업자 기록 경로를 확인할 수 없습니다."]
+    for path in root.glob("batch-*.json"):
+        try:
+            data = _read(path)
+            if (not isinstance(data, dict) or bridge.ledger_file(data["batch"]) != path
+                    or not isinstance(data.get("status", ""), str)
+                    or data.get("source", "unknown") not in SOURCES):
+                raise ValueError
+            stamp = dt.datetime.fromisoformat(data["started"]) if "started" in data else None
+            if stamp is not None and (stamp.tzinfo is None or stamp > now):
+                raise ValueError
+            found[data["batch"].lower()] = (stamp, data)
+        except READ_ERRORS:
+            invalid += 1
+    return found, invalid, []
+
+
+def _matches(row, data):
+    """Accept optional dimensions missing from older ledgers. Never join conflicting runs."""
+    if data.get("source", "launcher") != "launcher":
+        return False
+    expected = {"level": row["level"], "lead": row["gemini_model"].split("-")[2],
+                "panel": row["panel"], "accounts": row.get("accounts", "unknown"),
+                "opus": row.get("opus", "unknown")}
+    return all(type(data[k]) is type(v) and data[k] == v
+               for k, v in expected.items() if k in data and v != "unknown")
+
+
+def _peer(data):
+    """A verified panel counter remains observable even when another worker fails."""
     try:
-        ledger = _read(bridge.ledger_file(batch))
-        peer = ledger["peer"]
-        if (ledger["batch"].lower() == batch and ledger["panel"] is True
-                and ledger["level"] == row["level"] and ledger["lead"] == lead
+        expected = {"neon": "gemini-4-carbon-high", "carbon": "gemini-4-neon-xhigh"}[data["lead"]]
+        peer = data["peer"]
+        if (data["panel"] is True and type(data["level"]) is int and data["level"] in (4, 5)
                 and peer["requested_model"] == expected and peer["tokens"]["model"] == expected
                 and peer["role"] == "replicator" and peer["tools_allowed"] is False):
             return _number(peer["tokens"]["total"])
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+    except READ_ERRORS:
         pass
     return None
 
@@ -149,80 +188,117 @@ def _stats(values):
     return f"관측 {len(known)}/{len(values)}건 · 합계 {sum(known):,} · 중앙값 {formatted}"
 
 
-def _worker_lines(days, now):
-    """Read one ledger per batch, including chat MCP calls. Display only known labels."""
-    root=bridge.LEDGER
-    if _linked(root.parent) or _linked(root):
-        return ["작업자 기록 경로를 확인할 수 없습니다."]
-    groups=defaultdict(list)
-    codex=defaultdict(list)
-    invalid=0
-    for file in root.glob("batch-*.json"):
-        try:
-            data=_read(file)
-            if (not isinstance(data,dict) or not isinstance(data.get("batch"),str)
-                    or bridge.ledger_file(data["batch"])!=file):
+def _parts(items, fields):
+    """Compact sums with per-counter coverage if missing, including explicit zeroes."""
+    parts = []
+    for name, label in fields:
+        values = [row[name] for row in items if row.get(name) is not None]
+        total = f"{sum(values):,}" if values else "미확인"
+        if 0 < len(values) < len(items):
+            total += f" ({len(values)}/{len(items)}건)"
+        parts.append(f"{label} {total}")
+    return " · ".join(parts)
+
+
+def _workers(data):
+    """Validate before grouping. A model, role or status from disk is never free-form output."""
+    workers = data.get("workers")
+    if workers == [] and _number(data.get("worker_calls")) == 0 and data.get("status") in (
+            "effort_unavailable", "codex_not_ready"):
+        return []
+    if workers is None and data.get("status") == "started":
+        return []
+    if not isinstance(workers, list) or not 1 <= len(workers) <= 3:
+        raise ValueError
+    if "worker_calls" in data and _number(data["worker_calls"]) != len(workers):
+        raise ValueError
+    rows = []
+    seen = set()
+    for w in workers:
+        account, role, effort = w["account"], w["role"], w["requested_effort"]
+        if account in seen or effort not in EFFORTS:
+            raise ValueError
+        seen.add(account)
+        counts = {} if w.get("tokens") is None else w["tokens"]
+        if not isinstance(counts, dict):
+            raise ValueError
+        model = counts.get("model")
+        if account == "GPT":
+            if (role not in ("analyst", "builder", "optimizer", "peer")
+                    or w.get("requested_model") != bridge.routing.MODEL
+                    or (counts and model != bridge.routing.MODEL)):
                 raise ValueError
-            when=dt.datetime.fromisoformat(data["started"])
-            if when.tzinfo is None or when>now:
-                raise ValueError
-            if days and now-when>dt.timedelta(days=days):
-                continue
-            workers=data.get("workers")
-            if not isinstance(workers,list) or not 1<=len(workers)<=3:
-                raise ValueError
-            rows=[]
-            gpt=None
-            for w in workers:
-                account,role,effort=w["account"],w["role"],w["requested_effort"]
-                if effort not in EFFORTS:
-                    raise ValueError
-                counts=w.get("tokens") or {}
-                output=_number(counts.get("output"))
-                if account=="GPT":
-                    model="gpt-6.3-astra"
-                    if (gpt is not None or role not in ("analyst","builder","optimizer","peer")
-                            or w.get("requested_model")!=model or (counts and counts.get("model")!=model)):
-                        raise ValueError
-                    gpt=((role,effort),(_number(counts.get("input")),_number(counts.get("cache_read")),
-                                        output,w.get("status")=="ok"))
-                    continue
-                if account not in ("A","B") or role not in bridge.ROLES or len(rows)>=2:
-                    raise ValueError
-                chars=_number(w.get("answer_chars"))
-                limit=_number(w.get("max_output"))
-                rows.append(((account,role,effort,limit),
-                            (output,chars,w.get("output_notice")=="truncated",w.get("status")=="ok")))
-            for key,row in rows:
-                groups[key].append(row)
-            if gpt:
-                codex[gpt[0]].append(gpt[1])
-        except (OSError,KeyError,ValueError,TypeError,AttributeError,RecursionError,OverflowError):
-            invalid+=1
-    lines=[]
-    if groups:
-        lines.extend(["", "Claude 작업자별 출력 · 앱과 실행기 위임 합산 · 같은 기간, 배치 시작 시각 기준"])
-    for (account,role,effort,limit),items in sorted(groups.items(),key=lambda x: (*x[0][:3], x[0][3] or 0)):
-        outputs,chars,stops,ok=zip(*items)
-        label=f"{limit:,}" if limit is not None else "미기록"
-        lines.append(f"  {account} · {role} · {effort} · 요청 상한 {label} · 정상 {sum(ok)}/{len(items)}건"
-                     f" · 한도 중단 기록 {sum(stops)}건")
-        lines.append("    출력 토큰  "+_stats(outputs))
-        if any(v is not None for v in chars):
-            lines.append("    전달 글자  "+_stats(chars))
-    if groups:
-        lines.append("출력 토큰과 전달 글자 수는 단위가 다릅니다. 이전 기록에는 상한·전달 길이·중단 사유가 없을 수 있습니다.")
-    if codex:
-        lines.extend(["", "Codex · GPT-6.3 Astra · 역할과 요청 강도별 관측 토큰 · 배치 시작 시각 기준"])
-        for (role,effort),items in sorted(codex.items()):
-            inputs,cached,outputs,ok=zip(*items)
-            assignment="보조 검산" if role=="peer" else "주 연구"
-            lines.append(f"  {assignment} · {role} · {effort} · 정상 {sum(ok)}/{len(items)}건")
-            lines.append("    입력(캐시 제외)  "+_stats(inputs))
-            lines.append("    캐시 읽기  "+_stats(cached))
-            lines.append("    출력 토큰  "+_stats(outputs))
-    if invalid:
-        lines.append(f"확인할 수 없는 Codex 또는 Claude 배치 {invalid}건 제외")
+            model = bridge.routing.MODEL
+        elif account not in ("A", "B") or role not in bridge.ROLES:
+            raise ValueError
+        elif model not in ("claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6"):
+            model = None
+        values = {name: _number(counts.get(name)) for name in WORKER_COUNTERS}
+        total = None if None in values.values() else sum(values.values())
+        rows.append(dict(account=account, role=role, effort=effort, model=model or "모델 미확인",
+                         limit=_number(w.get("max_output")), chars=_number(w.get("answer_chars")),
+                         ok=w.get("status") == "ok", stopped=w.get("output_notice") == "truncated",
+                         total=total, **values))
+    return rows
+
+
+def _assignment(data, workers):
+    """Use dispatched jobs, including unsuccessful ones, instead of Claude plan labels."""
+    if not workers:
+        if data.get("status") == "codex_not_ready":
+            return "Codex 준비 실패 · 작업자 호출 없음"
+        if data.get("status") == "effort_unavailable":
+            spec = data.get("astra")
+            target = spec.get("target") if isinstance(spec, dict) else None
+            label = f"목표 {target}" if target in EFFORTS else "목표 미확인"
+            return f"Codex 강도 미지원 · {label} · 작업자 호출 없음"
+        if data.get("status") == "started":
+            return "작업자 종료 미확인"
+        return "배정 미확인"
+    gpt = next((w for w in workers if w["account"] == "GPT"), None)
+    lead = next((w for w in workers if w["role"] in ("analyst", "builder", "optimizer")), None)
+    label = "검토만" if lead is None else ("주 담당 Astra" if lead is gpt else "주 담당 Claude " + lead["account"])
+    if not gpt:
+        return label + (" · GPT 기록 누락" if "astra" in data or data.get("primary") == "astra" else "")
+    mode = "peer" if gpt["role"] == "peer" else "primary"
+    label += (" · GPT 보조 검산 " if mode == "peer" else " · GPT 주 연구 ") + gpt["effort"]
+    spec = data.get("astra")
+    if not isinstance(spec, dict):
+        return label + " (목표 미기록)"
+    target = spec.get("target")
+    if (spec.get("mode") != mode or target not in EFFORTS or spec.get("effort") != gpt["effort"]
+            or EFFORTS.index(gpt["effort"]) > EFFORTS.index(target)
+            or spec.get("limited") is not (target != gpt["effort"])):
+        return label + " (강도 기록 불일치)"
+    return label + (f" (목표 {target} · 제한)" if spec["limited"] else " (목표 일치)")
+
+
+def _worker_lines(workers):
+    groups = defaultdict(list)
+    for w in workers:
+        groups[w["account"], w["role"], w["effort"], w["model"], w["limit"]].append(w)
+    lines = []
+    codex_header = False
+    for (account, role, effort, model, limit), items in sorted(groups.items(), key=lambda x: (*x[0][:-1], x[0][-1] or 0)):
+        status = f"정상 {sum(w['ok'] for w in items)}/{len(items)}건"
+        if account == "GPT":
+            if not codex_header:
+                lines.append("    Codex · GPT-6.3 Astra")
+                codex_header = True
+            job = "보조 검산" if role == "peer" else "주 연구"
+            lines.append(f"    {job} · {role} · {effort} · {status}")
+        else:
+            cap = f"{limit:,}" if limit is not None else "미기록"
+            stops = sum(w["stopped"] for w in items)
+            lines.append(f"    Claude {account} · {role} · {effort} · 요청 상한 {cap} · {status}"
+                         f" · 한도 중단 기록 {stops}건 · {model}")
+        parts = _parts(items, (("input", "입력(캐시 제외)"), ("cache_read", "캐시 읽기"),
+                               ("cache_write", "캐시 쓰기")))
+        lines.append("      전체  " + _stats([w["total"] for w in items]) + " · " + parts)
+        output = "      출력 토큰  " + _stats([w["output"] for w in items])
+        if any(w["chars"] is not None for w in items):
+            output += " · 전달 글자  " + _stats([w["chars"] for w in items])
+        lines.append(output)
     return lines
 
 
@@ -231,11 +307,14 @@ def summary(days=7, *, now=None):
     root = _root()
     if _linked(root.parent) or _linked(root):
         raise OSError("unsafe usage directory")
+    ledgers, bad_ledgers, warnings = _ledgers(now)
     groups = defaultdict(list)
+    account_totals = defaultdict(list)
     daily = defaultdict(list)
     recent = []
     peers = []
-    invalid = 0
+    invalid = linked = 0
+    window = dt.timedelta(days=days)
     for path in root.glob("batch-*.json"):
         batch = path.stem[6:]
         if not re.fullmatch(bridge.BATCH, batch) or batch != batch.lower():
@@ -245,54 +324,112 @@ def summary(days=7, *, now=None):
             stamp = _validate(row)
             if stamp > now:
                 raise ValueError("future date")
-        except (OSError, KeyError, ValueError, TypeError, RecursionError, OverflowError):
+        except READ_ERRORS:
             invalid += 1
             continue
-        if days and now - stamp > dt.timedelta(days=days):
+        # Pop before the period filter. Both halves of a linked run use the lead timestamp.
+        data = {}
+        if batch in ledgers and _matches(row, ledgers[batch][1]):
+            _, data = ledgers.pop(batch)
+        if days and now - stamp > window:
             continue
+        workers = []
+        route = "배정 미확인"
+        if data:
+            try:
+                workers = _workers(data)
+                route = _assignment(data, workers)
+                for worker in workers:
+                    account_totals[worker["account"]].append(worker["total"])
+                linked += 1
+            except READ_ERRORS:
+                bad_ledgers += 1
+        if row.get("study_arm"):
+            route="비교시험 "+row["study_arm"]+" · "+route
         lead = row["usage"]["total_tokens"]
-        peer = _peer(batch, row) if row["panel"] else None
+        peer = _peer(data) if row["panel"] else None
         if row["panel"]:
             peers.append(peer)
-        mode = (row["level"], row["gemini_model"], row["resumed"], row.get("theory",False), row["panel"],
+        mode = (row["level"], row["gemini_model"], row["resumed"], row.get("theory", False), row["panel"],
                 row["analyst"] or "?", row["critic"] or "?", row.get("accounts", "unknown"),
-                row.get("opus", "unknown"), row.get("outcome", "unknown"))
-        groups[mode].append((lead, peer))
+                row.get("opus", "unknown"), row.get("outcome", "unknown"), route)
+        groups[mode].append((row["usage"], peer, workers))
         daily[stamp.astimezone().date()].append(lead)
         if now - stamp <= dt.timedelta(hours=5):
             recent.append(lead)
     period = f"최근 {days}일" if days else "전체 기간"
-    lines = [f"AI Relay  |  Gemini 관측 토큰  |  {period} · 기록 시각 기준"]
+    lines = [f"AI Relay  |  {period} · 실행기 기록 시각 기준"]
     if not groups:
         lines.append("해당 기간에 기록된 실행이 없습니다.")
     else:
-        lines.append("기간 전체 총괄  " + _stats([v for values in daily.values() for v in values]))
+        totals = [v for values in daily.values() for v in values]
+        lines.append(f"실행기 {len(totals)}건 · 작업자 원장 연결 {linked}건 · 미연결 {len(totals)-linked}건")
+        lines.append("기간 전체 총괄  " + _stats(totals))
         if peers:
             lines.append("기간 전체 추가 검산  " + _stats(peers))
+        for account, values in sorted(account_totals.items()):
+            name = "Codex" if account == "GPT" else f"Claude {account}"
+            lines.append(f"기간 전체 {name}  " + _stats(values))
         if recent:
             lines.append(f"최근 5시간 총괄  {_stats(recent)}")
         lines.append("\n일별 총괄 · 현지 시각")
         for date in sorted(daily):
             lines.append(f"  {date}  {_stats(daily[date])}")
-        lines.append("\n실행 설정과 결과별 · Claude 강도는 분석/검토 계획값이며 실제 배정은 아래 작업자 기록을 확인하세요.")
+        lines.append("\n실행기 · 같은 배치의 Gemini와 작업자별 관측 토큰")
         for mode, samples in sorted(groups.items()):
-            level, model, resumed, theory, panel, analysis, review, accounts, opus, outcome = mode
+            level, model, resumed, theory, panel, analysis, review, accounts, opus, outcome, route = mode
             label = model.removeprefix("gemini-4-")
             kind = "독립 문제" if theory else ("이어가기" if resumed else "새 대화")
             account_label = "계정 미확인" if accounts == "unknown" else accounts
             opus_label = {"56":"5.6", "55":"5.5", "mixed":"혼합 설정", "unknown":"미확인"}[opus]
             panel_label = "추가 검산 요청" if panel else "기본"
-            lines.append(f"  L{level} · {label} · {kind} · {panel_label} · {OUTCOMES[outcome]}")
-            lines.append(f"    {account_label} · Opus {opus_label} · Claude {analysis}/{review}")
-            lines.append(f"    총괄  {_stats([s[0] for s in samples])}")
+            lines.append(f"  L{level} · {label} · {kind} · {panel_label} · {OUTCOMES[outcome]} · {route}")
+            lines.append(f"    계획  {account_label} · Opus {opus_label} · Claude {analysis}/{review}")
+            leads = [s[0] for s in samples]
+            lines.append("    Gemini 총괄  " + _stats([v["total_tokens"] for v in leads]))
+            if any(v[k] is not None for v in leads for k in COUNTERS[1:]):
+                lines.append("      " + _parts(leads, (("input_tokens", "입력"), ("output_tokens", "출력"),
+                                                      ("thinking_tokens", "사고"), ("cache_read_tokens", "캐시 읽기"))))
+            else:
+                lines.append("      세부 토큰 미확인")
             if panel:
                 name = "Carbon" if label.startswith("neon") else "Neon"
                 lines.append(f"    {name} 검산  {_stats([s[1] for s in samples])}")
-        lines.extend(["", "총괄과 추가 검산은 따로 집계합니다. 실패·중단을 포함해 관측한 값만 합계와 중앙값에 반영합니다.",
-                      "이 실행기가 기록한 수치만 포함합니다. 구독 한도와 갱신 시각은 agy usage에서 확인하세요."])
+            lines.extend(_worker_lines(w for _, _, jobs in samples for w in jobs))
     if invalid:
         lines.append(f"읽을 수 없는 기록 {invalid}건을 제외했습니다.")
-    lines.extend(_worker_lines(days,now))
+
+    # App and trial batches have no launcher usage file. Do not blend them with linked turns.
+    separate = defaultdict(list)
+    for stamp, data in ledgers.values():
+        if stamp is None:
+            bad_ledgers += 1
+            continue
+        if days and now - stamp > window:
+            continue
+        try:
+            workers = _workers(data)
+        except READ_ERRORS:
+            bad_ledgers += 1
+            continue
+        separate[data.get("source", "unknown")].append((data, workers))
+    for source, samples in sorted(separate.items()):
+        lines.append(f"\n{SOURCES[source]} · 총괄 미연결 {len(samples)}건 · 원장 시작 시각 기준")
+        routes = Counter((_assignment(data, workers), STATUSES.get(data.get("status"), "상태 미확인"))
+                         for data, workers in samples)
+        for (route, status), n in sorted(routes.items()):
+            lines.append(f"  {route} · {status} {n}건")
+        panel_totals = [_peer(data) for data, _ in samples if data.get("panel") is True]
+        if panel_totals:
+            lines.append("    Gemini 추가 검산  " + _stats(panel_totals))
+        lines.extend(_worker_lines(w for _, jobs in samples for w in jobs))
+    if bad_ledgers:
+        lines.append(f"확인할 수 없는 Codex 또는 Claude 배치 {bad_ledgers}건 제외")
+    lines.extend(warnings)
+    if groups or separate:
+        lines.extend(["", "실패·중단도 관측된 값은 포함합니다. 미확인 값은 합계와 중앙값에서 제외합니다.",
+                      "Gemini 총계에 사고·캐시를 더하지 않습니다. 작업자 전체는 입력·출력·캐시 읽기·쓰기 합계입니다.",
+                      "전달 글자 수와 토큰은 단위가 다릅니다. 구독 한도 차감량은 별도로 확인하세요."])
     return "\n".join(lines)
 
 

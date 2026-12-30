@@ -24,6 +24,99 @@ class UsageLog(unittest.TestCase):
         self.enterContext(patch.object(log.bridge, "invoke", side_effect=AssertionError("no CLI")))
         self.plan = dict(gemini_model="gemini-4-neon-xhigh", level=4, panel=False, claude_effort="xhigh")
 
+    def ledger(self, batch, workers, **fields):
+        log.bridge.LEDGER.mkdir(parents=True, exist_ok=True)
+        data = dict(batch=batch, started=dt.datetime.now(log.UTC).isoformat(), source="launcher",
+                    level=4, panel=False, lead="neon", accounts="dual", opus="mixed",
+                    workers=workers, worker_calls=len(workers), status="ok")
+        data.update(fields)
+        log.bridge.ledger_file(batch).write_text(json.dumps(data), encoding="utf8")
+
+    @staticmethod
+    def worker(account, role, *, effort="xhigh", status="ok", output=44):
+        model = {"A":"claude-opus-5-6", "B":"claude-opus-5-5", "GPT":"gpt-6.3-astra"}[account]
+        return dict(account=account, role=role, status=status, requested_model=model,
+                    requested_effort=effort, answer="private", tokens=dict(model=model,
+                    input=11, output=output, cache_read=22, cache_write=33))
+
+    def test_join_by_route_keeps_failures_and_excludes_trial_and_app(self):
+        for batch, count in (("paired-one", 613), ("paired-two", 903), ("solo-usage", 82)):
+            log.record(batch, self.plan, {"total_tokens":count}, outcome="failed")
+        self.ledger("PAIRED-one", [self.worker("GPT", "analyst", effort="medium", status="quarantined"),
+                                   self.worker("B", "critic")], primary="astra", status="partial",
+                    astra=dict(mode="primary", target="xhigh", effort="medium", limited=True))
+        self.ledger("paired-two", [self.worker("A", "analyst"), self.worker("B", "critic"),
+                                   self.worker("GPT", "peer", effort="high")], primary="opus",
+                    astra=dict(mode="peer", target="high", effort="high", limited=False))
+        self.ledger("trial-one", [self.worker("A", "analyst", output=7321)], source="test")
+        self.ledger("app-one", [self.worker("A", "analyst", output=8765)], source="app")
+        text = log.summary()
+        self.assertIn("실행기 3건 · 작업자 원장 연결 2건 · 미연결 1건", text)
+        launcher, rest = text.split("앱 · 총괄 미연결 1건")
+        app, trial = rest.split("시험 · 총괄 미연결 1건")
+        self.assertIn("실패 · 주 담당 Astra · GPT 주 연구 medium (목표 xhigh · 제한)", launcher)
+        self.assertIn("주 담당 Claude A · GPT 보조 검산 high (목표 일치)", launcher)
+        self.assertIn("주 연구 · analyst · medium · 정상 0/1건", launcher)
+        self.assertIn("Gemini 총괄  관측 1/1건 · 합계 613", launcher)
+        self.assertIn("Gemini 총괄  관측 1/1건 · 합계 903", launcher)
+        self.assertIn("기간 전체 Claude A  관측 1/1건 · 합계 110", launcher)
+        self.assertIn("기간 전체 Claude B  관측 2/2건 · 합계 220", launcher)
+        self.assertIn("기간 전체 Codex  관측 2/2건 · 합계 220", launcher)
+        self.assertEqual(launcher.count("전체  관측 1/1건 · 합계 110"), 5)
+        self.assertEqual(launcher.count("입력(캐시 제외) 11 · 캐시 읽기 22 · 캐시 쓰기 33"), 5)
+        self.assertNotIn("8,765", launcher)
+        self.assertIn("8,765", app)
+        self.assertNotIn("7,321", app + launcher)
+        self.assertIn("7,321", trial)
+        for marker in ("paired-one", "trial-one", "app-one", "private"):
+            self.assertNotIn(marker, text)
+
+    def test_same_id_wrong_source_or_plan_stays_separate(self):
+        for batch, settings in (("sameid", {"source":"test"}), ("wronglevel", {"level":3}),
+                                ("wrongacct", {"accounts":"A"}), ("wrongopus", {"opus":"56"})):
+            log.record(batch, dict(self.plan, accounts="dual", opus="mixed"), {"total_tokens":50})
+            self.ledger(batch, [self.worker("A", "builder")], **settings)
+        text = log.summary()
+        self.assertIn("원장 연결 0건 · 미연결 4건", text)
+        self.assertIn("실행기 · 총괄 미연결 3건", text)
+        self.assertIn("시험 · 총괄 미연결 1건", text)
+        self.assertNotIn("주 담당", text.split("실행기 · 총괄 미연결")[0])
+
+    def test_linked_uses_completion_time_in_both_directions(self):
+        log.record("midnight", self.plan, {"total_tokens":533})
+        now = dt.datetime.now(log.UTC)
+        self.ledger("midnight", [self.worker("A", "optimizer", output=2233)],
+                    started=(now-dt.timedelta(days=7, minutes=1)).isoformat())
+        self.assertIn("합계 2,233", log.summary(7, now=now))
+        self.assertNotIn("2,233", log.summary(7, now=now+dt.timedelta(days=8)))
+
+    def test_preflight_does_not_report_a_model_call(self):
+        for n, available in enumerate(("medium", None)):
+            batch = f"no-effort-{n}"
+            log.record(batch, self.plan, {"total_tokens":55}, outcome="unverified")
+            self.ledger(batch, [], status="effort_unavailable", primary="astra",
+                        astra=dict(mode="primary", target="xhigh", effort=available, limited=True))
+        self.ledger("no-codex", [], source="app", status="codex_not_ready", primary="astra")
+        text = log.summary()
+        self.assertIn("원장 연결 2건", text)
+        self.assertIn("Codex 강도 미지원 · 목표 xhigh · 작업자 호출 없음", text)
+        self.assertIn("Codex 준비 실패 · 작업자 호출 없음", text)
+        self.assertNotIn("medium", text)
+        self.assertNotIn("주 담당 Astra", text)
+        self.assertNotIn("정상 0", text)
+
+    def test_untrusted_source_metadata_and_numeric_fields(self):
+        gpt = self.worker("GPT", "analyst")
+        for n, fields in enumerate((dict(source="private"), dict(status=[]), dict(worker_calls=True))):
+            self.ledger(f"bad-ledger-{n}", [gpt], **fields)
+        self.ledger("bad-write", [dict(gpt, tokens=dict(gpt["tokens"], cache_write=True))])
+        self.ledger("bad-claude", [dict(self.worker("A", "builder"), tokens={"cache_read":-5})])
+        self.ledger("bad-target", [gpt], astra={"target":"private"})
+        text = log.summary()
+        self.assertIn("강도 기록 불일치", text)
+        self.assertIn("배치 5건 제외", text)
+        self.assertNotIn("private", text)
+
     def test_worker_summary_includes_chat_without_disclosing_private_data(self):
         current=dt.datetime.now(log.UTC)
         log.bridge.LEDGER.mkdir(parents=True)
@@ -73,8 +166,10 @@ class UsageLog(unittest.TestCase):
         self.assertNotIn("1,234",claude)
         self.assertIn("주 연구 · analyst · high · 정상 1/2건",gpt)
         self.assertIn("보조 검산 · peer · medium · 정상 1/1건",gpt)
-        self.assertIn("입력(캐시 제외)  관측 1/2건 · 합계 471",gpt)
-        self.assertIn("캐시 읽기  관측 1/2건 · 합계 97",gpt)
+        self.assertIn("입력(캐시 제외) 471 (1/2건)",gpt)
+        self.assertIn("캐시 읽기 97 (1/2건)",gpt)
+        self.assertIn("캐시 쓰기 미확인",gpt)
+        self.assertIn("전체  관측 0/2건 · 미확인",gpt)
         self.assertIn("출력 토큰  관측 1/2건 · 합계 1,234",gpt)
         self.assertIn("출력 토큰  관측 1/1건 · 합계 92",gpt)
         self.assertNotIn("private",text)
@@ -128,7 +223,9 @@ class UsageLog(unittest.TestCase):
         out = log.summary()
         self.assertIn("이어가기", out)
         self.assertIn("합계 282", out)
-        self.assertNotIn("30,214", out)
+        self.assertIn("입력 278 · 출력 4 · 사고 2 · 캐시 읽기 30,214", out)
+        self.assertNotIn("합계 30,214", out)
+        self.assertNotIn("30,496", out)
         for value in ("private", "sensitive", "conversation_id", "workspace", str(self.root)):
             self.assertNotIn(value, out + raw.decode())
 

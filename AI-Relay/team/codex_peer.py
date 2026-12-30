@@ -216,6 +216,8 @@ class _Server:
                         raise _Stop("unexpected_event")
                     answer = p["item"].get("text")
             if event == "thread/tokenUsage/updated":
+                if p.get("threadId") != thread or p.get("turnId") != turn:
+                    raise _Stop("session_mismatch")
                 tokens = _tokens(p["tokenUsage"]["total"])
             if event == "turn/completed":
                 if p.get("threadId") != thread or p["turn"].get("id") != turn:
@@ -225,15 +227,18 @@ class _Server:
                 if not isinstance(answer, str) or not answer.strip():
                     raise _Stop("incomplete_or_refused")
                 if len(answer) > 24000 or UNSAFE.search(answer):
-                    raise _Stop("quarantined")
+                    # Only the verified completion can retain usage. Drop all reply text.
+                    return None, tokens
                 return answer, tokens
 
 
 def _tokens(u):
     total, cached, out = u.get("inputTokens"), u.get("cachedInputTokens"), u.get("outputTokens")
     written = u.get("cacheWriteInputTokens", 0)
-    if (all(type(n) is int and n >= 0 for n in (total, cached, written, out))
-            and total >= cached + written and out and u.get("totalTokens", total+out) == total+out):
+    if not all(type(n) is int and 0 <= n < 2**63 for n in (total, cached, written, out)):
+        return None
+    reported = u.get("totalTokens", total + out)
+    if total >= cached + written and out and type(reported) is int and reported == total + out:
         # OpenAI includes cached input and reasoning tokens in its input/output counts.
         return dict(model=MODEL, input=total - cached - written, cache_read=cached,
                     cache_write=written, output=out)
@@ -308,7 +313,10 @@ def run(job, effort, timeout):
                 raise _Stop("effort_unconfirmed")
             thread = server.isolated(effort)
             answer, tokens = server.solve(thread, effort, prompt)
-        result.update(status="ok" if tokens else "usage_unconfirmed", answer=answer, tokens=tokens)
+        if answer is None:
+            result.update(status="quarantined", tokens=tokens)
+        else:
+            result.update(status="ok" if tokens else "usage_unconfirmed", answer=answer, tokens=tokens)
     except _Stop as e:
         result["status"] = str(e)
     except (ValueError, KeyError, OSError, AttributeError, TypeError, RecursionError):

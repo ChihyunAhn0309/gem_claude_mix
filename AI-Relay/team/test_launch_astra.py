@@ -61,11 +61,11 @@ class AstraLauncher(unittest.TestCase):
         args["jobs"] = [dict(role="analyst",task="solve independently")]
         if level >= 2:
             args["jobs"].append(dict(role="critic",task="find a counterexample"))
-        if args["primary"] == "opus" and (level > 3 or (level == 3 and self.l3_helper)):
+        if args["primary"] == "opus" and level >= 3 and self.l3_helper:
             args["astra_task"] = "independent replication"
         with patch.dict(os.environ, env):
             response = launch.bridge.delegate(args)
-        self.assertEqual(response["status"], "ok")
+        self.assertIn(response["status"], ("ok","effort_unavailable"))
         path = launch.bridge.ledger_file(args["batch"])
         if self.mutate:
             record = json.loads(path.read_text(encoding="utf8"))
@@ -116,14 +116,22 @@ class AstraLauncher(unittest.TestCase):
                 else:
                     self.adapter.run.assert_not_called()
         self.l3_helper = False
-        self.assertNotIn("Codex 관측 토큰", self.call(3, "GPU"))
+        for level in (3,4,5):
+            self.assertNotIn("Codex 관측 토큰", self.call(level, "GPU"))
 
     def test_theory_auto_and_limited_effort(self):
         self.adapter.capabilities.return_value["efforts"] = ["medium"]
-        out = self.call(5, "가상 과제", "--theory")
+        out = self.call(5, "가상 과제", "--theory",code=3)
         self.assertEqual(self.route, "auto")
-        self.assertIn("주 연구원 배정 Astra", out)
-        self.assertIn("제한된 구성 · Astra 목표 max → 요청 medium", out)
+        self.assertIn("Astra 목표 max 미지원",out)
+        self.adapter.run.assert_not_called()
+        self.assertIsNone(launch.session_hook.previous_primary(self.cid))
+
+    def test_auto_resume_keeps_verified_level_after_preflight_error(self):
+        self.call("auto", "GPU 최적화 실험", "--new-thread")
+        with patch.object(launch.bridge,"AGY",self.root/"absent"):
+            self.call("auto","이어서","--resume-thread",code=1)
+        self.assertIn("L3 심층", self.call("auto","이어서","--resume-thread"))
 
     def test_verified_owner_persists_and_new_topic_switches(self):
         self.call(3, "일반 문제", "--new-thread")

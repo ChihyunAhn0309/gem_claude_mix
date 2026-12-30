@@ -44,7 +44,27 @@ class DualTests(unittest.TestCase):
 
     def fake_gy(self, cmd, folder, env, timeout):
         self.assertEqual(list(Path(folder).iterdir()), [])
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(self.response).encode(), b"private-stderr")
+        self.assertEqual(cmd[cmd.index("--output-format")+1], "stream-json")
+        payload = json.loads(cmd[cmd.index("-p")+1].splitlines()[1])
+        args = {"ServerName":"claude-relay", "ToolName":"delegate", "Arguments":payload}
+        step = {"tool_name":"call_mcp_tool", "state":"DONE", "tool_info":{"parameters":args}}
+        events = [
+            {"event":"init", "conversation_id":"private", "init":{"model":trial.MODEL}},
+            {"event":"step_update", "step_update":step},
+            {"event":"result", "result":dict(self.response, conversation_id="private")},
+        ]
+        raw = b"\n".join(json.dumps(row).encode() for row in events)
+        return subprocess.CompletedProcess(cmd, 0, raw, b"private-stderr")
+
+    def test_reject_gemini_change_and_unverified_stream(self):
+        for change in ({"model":"other"}, {"error":"private"}):
+            with patch.dict(self.response, change):
+                self.assertFalse(trial.run()["pass"])
+        self.bridge.invoke.side_effect = None
+        self.bridge.invoke.return_value = subprocess.CompletedProcess([], 0, json.dumps(self.response).encode(), b"")
+        result = trial.run()
+        self.assertIsNone(result["gemini"]["observed_model"])
+        self.assertFalse(result["pass"])
 
     def test_offline_by_default_and_live_opt_in(self):
         with redirect_stdout(io.StringIO()) as output:
@@ -57,6 +77,7 @@ class DualTests(unittest.TestCase):
         self.assertNotIn("private", output.getvalue())
         report = json.loads(output.getvalue())
         self.assertTrue(report["pass"])
+        self.assertEqual(report["gemini"]["observed_model"], trial.MODEL)
         self.assertEqual(report["gemini"]["total_tokens"], 999)
         self.assertEqual([x["tokens"]["total"] for x in report["workers"]], [39, 39])
         self.bridge.delegate.assert_called_once_with({"action": "check", "level": 2, "accounts": "dual"})

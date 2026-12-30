@@ -4,6 +4,8 @@
 
 Codex CLI에 ChatGPT 구독으로 로그인한 경우 아래의 고정 A+B 규칙보다 이 문단이 우선한다. team/routing.py에서 로컬 배정, 계정별 지원 강도 상한과 대화의 우선순위를 정한다. 세션 훅이나 실행기가 판단하기 어려운 주제는 Gemini가 같은 요청에서 primary를 정한다. 서비스 거절이나 한도는 재배정 사유가 아니다. team/bridge.py와 team/launch.py가 각각 실행과 원장을 검증한다. 로그인 시 dual mixed 일반 배치에서 Astra가 A의 역할을 대신하거나 Opus가 주 담당이고 독립 검산이 필요한 경우 astra_task 한 건을 추가한다. 기본 Claude 전용 설치, 단일 계정과 Carbon 패널은 유지한다. team/codex_peer.py는 ChatGPT 구독과 격리 조건을 확인한다. 프롬프트나 답변을 원장에 쓰지 않는다. 모의 시험은 test_routing.py, test_codex_peer.py, test_launch_astra.py에 있다. 배포 시 SHA256SUMS와 휴대용 ZIP의 DIGEST를 함께 갱신한다.
 
+L3~5의 Opus 보조 GPT는 독립적인 추가 증거나 사용자 요청이 있을 때만 배정한다. B와 상위 단계의 반증·기준 비교는 유지한다. GPT 강도는 목표와 일치해야 하며 미지원 시 작업자 호출 전 중지한다. 앱의 주 담당은 다음 턴에 성공 원장으로 확인하며 실행기는 호출 직전까지 재개 기록을 보호한다. `team/live_study.py --live`는 최대 12회 유료 시험이므로 명시적인 시험 요청이 있을 때만 사용한다. `team/paired_study.py`는 오프라인 평가기다.
+
 ## 현재 기본 방식 · Antigravity
 
 사용자는 수동 카드 전달보다 **한 번의 지시로 자동 분배 → 실행 → 비교·검증 → 보고**하는 방식을 원한다. [자동 분업 가이드](ANTIGRAVITY.md)를 먼저 본다. Gemini가 유일한 프로젝트 편집자이며 Claude Code는 각 역할의 결과를 직접 반환한다. 연구용 코드 변경 시 기존 검증을 직접 실행한다. 팀 요청이 명시되거나 이 채팅에서 단계를 켠 경우에만 다른 서비스에 허용된 발췌를 전달한다.
@@ -11,7 +13,7 @@ Codex CLI에 ChatGPT 구독으로 로그인한 경우 아래의 고정 A+B 규�
 - `team/SKILL.md`가 원본이다. 수정 후 개인 설치본 `~/.gemini/config/skills/claude-team/SKILL.md`와 비교하고 사용자 변경을 보존한다. MCP는 `team/bridge.py`를 직접 실행한다. `team/agents.json`은 Claude 역할 정의다.
 - `RUN-RESEARCH.cmd`는 `team/launch.py --menu`로 연결한다. `--new-thread`·`--resume-thread`에서만 `thread_runner.py`와 `continuity.py`를 사용한다. 재개 기한은 없다. 폴더·배정·ID·응답·보호 파일 검사를 유지하고 전역 최근 대화를 재개하지 않는다. 요청마다 새 배치를 발급한다. 이 PC의 agy 1.6.6에서 `--conversation`도 누적 토큰을 보고했다. `usage_log.turn_usage`로 차이를 구한 후에만 기록한다. 새 CLI 버전은 첫 턴과 후속 턴의 원본 수치로 다시 확인한다.
 - `local_ops.py`에서 명확한 상태 조회만 분리한다. `focused.py`는 `--theory`와 추가 검산의 임시 에이전트만 만든다. 파일, 검색, 실제 실험이 필요한 연구는 일반 프로젝트에서 처리한다. `tools: []`여도 이 버전은 동적 MCP를 노출한다. 독립 문제의 스트림과 원장을 함께 검사하고 Carbon 등 추가 검산은 도구 호출을 거절한다. 타임아웃과 정책 거부를 다른 모델로 재전송하지 않는다.
-- `AI_RELAY_COMPACT=1`이고 배치 ID가 일치하는 성공 결과에서만 숫자 계측 등 중복분을 뺀다. 답, 근거, 실제 모델과 전체 원장은 보존한다. `guard_metrics.py --summary`는 전 조건 검증 후 출력만 줄인다. 누락된 실패 사유는 전체 출력에서 확인한다. 실측 근거와 한계는 `ANTIGRAVITY.md`의 Gemini 토큰 절감 실측 항목을 갱신한다.
+- 앱의 정상 완료와 `AI_RELAY_COMPACT=1`로 배치 ID가 일치하는 실행기 성공 결과에서만 숫자 계측 등 중복분을 뺀다. 답, 근거, 실제 모델과 전체 원장은 보존한다. `guard_metrics.py --summary`는 전 조건 검증 후 출력만 줄인다. 누락된 실패 사유는 전체 출력에서 확인한다. 실측 근거와 한계는 `ANTIGRAVITY.md`의 Gemini 토큰 절감 실측 항목을 갱신한다.
 - 현재 **Gemini Neon 한 명이 총괄**한다. `dual`은 두 계정에 허용된 공개·가상 자료 전용이다. A는 기본 Claude Team, B는 `~/.claude-2`의 개인 Pro다. A는 기본값을 사용하고 B의 자식 환경에서만 `CLAUDE_CONFIG_DIR`을 지정한다. 인증 확인과 작업 실행에 같은 프로필을 쓴다. 전역 환경, 로그인, 프로필 파일과 결제 설정은 변경하지 않는다. 원문 자격 증명을 읽거나 저장하지 않는다.
 - `team_plan(level, accounts)`와 `bridge.validate`가 배정을 제한한다. 위임하는 경우 dual L1은 한 명, L2는 한두 명, L3~L5는 정확히 A(analyst/builder/optimizer)와 B(critic/tester) 한 명씩이다. 두 역할을 같은 배치에 넣는다. dual B의 과제는 900자 이내이며 context나 A의 답은 주지 않는다. 단일 `A`·`B` 모드는 해당 프로필 한 명만 쓴다. 연결 실패, 한도, 거절을 다른 계정으로 재전송하지 않는다. 팀 회의나 합의는 독립적인 연구 증거가 될 수 없다.
 - `py -3 -I -B team/bridge.py check`는 공식 CLI의 로그인 상태만 확인한다. `CHECK-DUAL.cmd`와 `py -3 -I -B team/dual_test.py --live`는 두 Claude 계정과 Gemini를 각각 한 번 쓰는 가상 분업 시험이다. `TEST-TEAM.cmd`는 Claude A와 Gemini의 기존 단독 대비 시험이다. 실제 호출 수, 응답 여부와 수치를 분리해 기록한다.

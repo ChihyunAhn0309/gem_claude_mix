@@ -12,11 +12,12 @@ else:
 
 def example():
     claude = dict(model="sonnet", input=30, output=20, cache_read=40, cache_write=10)
+    gemini = dict(model="neon", requested_model="neon", observed_model="neon")
     return {
         "claude_only": {"pass": True, "claude": claude},
-        "gemini_only": {"pass": True, "gemini": {"model": "neon", "total": 80}},
+        "gemini_only": {"pass": True, "gemini": dict(gemini, total=80)},
         "team": {"pass": True, "claude": dict(claude, cache_read=0),
-                 "gemini": {"model": "neon", "total_tokens": 60}},
+                 "gemini": dict(gemini, total_tokens=60)},
     }
 
 
@@ -35,13 +36,20 @@ class CompareTests(unittest.TestCase):
     def test_no_cross_provider_offset(self):
         for total in (80, 81):
             data = example()
-            data["team"]["gemini"] = dict(model="neon", total=total)
+            data["team"]["gemini"]["total_tokens"] = total
             report = usage.compare(data)
             self.assertEqual(report["verdict"], "not_both_lower")
             self.assertLessEqual(report["gemini"]["reduction_pct"], 0)
             self.assertTrue(report["claude"]["lower"])
 
     def test_quality_and_model_must_match(self):
+        for arm in ("team", "gemini_only"):
+            for observed in ("other", None):
+                data = example()
+                data[arm]["gemini"]["observed_model"] = observed
+                report = usage.compare(data)
+                self.assertIn("model_unconfirmed", report["gemini"]["issues"])
+                self.assertEqual(report["verdict"], "inconclusive")
         for arm in ("claude_only", "gemini_only", "team"):
             for flag in (False, 1, None, "true"):
                 data = example()
@@ -62,7 +70,7 @@ class CompareTests(unittest.TestCase):
             self.assertEqual(usage.compare(data)["verdict"], "inconclusive")
         for arm in ("team", "gemini_only"):
             data = example()
-            data[arm]["gemini"] = dict(model="neon", total=0)
+            data[arm]["gemini"].update(total_tokens=0, total=0)
             self.assertEqual(usage.compare(data)["verdict"], "inconclusive")
         data = example()
         data["team"]["gemini"]["total"] = 61

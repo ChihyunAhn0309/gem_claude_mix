@@ -125,17 +125,17 @@ def run():
     env = bridge.clean_env()
     env.update(AI_RELAY_ACCOUNTS="dual", AI_RELAY_LEVEL="2", AI_RELAY_BATCH=batch)
     args = [bridge.AGY, "-p", prompt(batch), "--model", MODEL, "--effort", "medium",
-            "--no-server", "--output-format", "json", "--print-timeout", "210s",
+            "--no-server", "--output-format", "stream-json", "--print-timeout", "210s",
             "--settings", json.dumps(settings, separators=(",", ":"))]
-    usage, response_ok = {}, False
+    usage, response_ok, observed = {}, False, None
     try:
         with tempfile.TemporaryDirectory(prefix="relay-dual-") as folder:
             proc = bridge.invoke(args, folder, env, 225)
-        data = json.loads(proc.stdout, object_pairs_hook=_unique)
-        if isinstance(data, dict):
-            usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-            response_ok = (proc.returncode == 0 and data.get("status") == "SUCCESS"
-                           and correct(data.get("response")))
+        data, observed = launch.read_turn(proc.stdout, MODEL, allow_tools=True, delegate_batch=batch)
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        response_ok = (proc.returncode == 0 and data.get("status") == "SUCCESS"
+                       and not data.get("error") and not launch.DENIED.search(proc.stderr.decode("utf8", "replace"))
+                       and correct(data.get("response")))
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
         pass  # Still check the ledger. No retries and no raw error or response logging.
 
@@ -154,7 +154,8 @@ def run():
     return {"status": "ok" if ok else "dual_test_not_verified", "pass": ok,
             "level": 2, "response_correct": response_ok, "delegation_verified": verified,
             "usage_observed": measured, "workers": workers,
-            "gemini": {"requested_model": MODEL, "requested_effort": "medium", **counts}}
+            "gemini": {"requested_model": MODEL, "observed_model": observed,
+                       "requested_effort": "medium", **counts}}
 
 
 def main(argv=None):

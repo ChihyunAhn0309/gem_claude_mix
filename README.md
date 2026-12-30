@@ -18,11 +18,13 @@ GitHub 로그인 없이 복제하거나 ZIP을 내려받을 수 있습니다. �
 일반 설치 명령은 모든 사용자에게 같습니다. 각 요청 시점에 Codex CLI의 로그인 상태를 확인합니다.
 
 - **Codex 미설치 또는 로그아웃** 상태이면 기존 Gemini와 Claude 두 계정으로 실행합니다.
-- **Codex에 ChatGPT로 로그인**하면 동일한 명령으로 GPT-6.3 Astra도 자동 참여합니다. [Codex CLI](https://developers.openai.com/codex/cli/) 설치 후 `codex login`을 실행하세요. 브라우저 로그인만으로는 연결되지 않습니다. `codex logout` 이후에는 기존 구성으로 돌아갑니다.
+- **Codex에 ChatGPT로 로그인**하면 동일한 명령으로 과제에 따라 GPT-6.3 Astra가 참여할 수 있습니다. [Codex CLI](https://developers.openai.com/codex/cli/) 설치 후 `codex login`을 실행하세요. 브라우저 로그인만으로는 연결되지 않습니다. `codex logout` 이후에는 기존 구성으로 돌아갑니다.
 - 설치하면서 Codex 로그인도 진행하려면 Codex CLI를 먼저 설치하고 Windows에서 `.\INSTALL-WINDOWS.cmd --with-codex`, Linux에서 `source ./install.sh --with-codex`를 사용하세요. 이 옵션이 없어도 자동 감지는 동작합니다.
 - 지원하는 ChatGPT 구독은 Plus·Pro 계열입니다. Codex 로그인을 유지한 채 Relay에서만 제외하려면 사용자 홈에 `.gemini/config/ai-relay-astra.off`라는 빈 파일을 만드세요. 단일 Claude 계정이나 Carbon 패널로 실행하면 GPT가 참여하지 않습니다.
 
 Codex 로그인 시 `/r3`에서 시스템 구현은 Opus 5.6 High가 담당하고 별도 검산이 필요할 때만 Astra Medium을 호출합니다. 수치 해석과 통계 연구는 Astra High를 우선하고 Claude A를 생략합니다. 두 경우 모두 Opus 5.5 High가 독립 검토합니다. 모든 참여 서비스에 공유 가능한 공개·가상 문제에만 적용하세요. [단계별 표, 대화 유지 및 비활성화 방법](AI-Relay/ANTIGRAVITY.md#opus와-astra-자동-배정)을 참고하세요.
+
+L4·L5도 Opus 주 담당일 때 별도의 검증 목적이 있거나 사용자가 요청한 경우에만 GPT를 더 호출합니다. B의 독립 검토와 총괄의 반증 검사는 유지합니다. 배정된 Astra가 목표 강도를 지원하지 않으면 그 배치를 작업자 호출 전에 중지합니다. [두 구성 비교시험 안내](AI-Relay/ANTIGRAVITY.md#두-구성의-l3-비교시험)에서 오프라인 평가와 별도의 실계정 시험을 확인하세요.
 
 ## 시작하기
 
