@@ -1,4 +1,5 @@
 """Isolated homes and dummy executables only. No live registry, logins or downloads."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,7 @@ class Bootstrap(unittest.TestCase):
         result = subprocess.run([sys.executable,"-I","-B","-X","utf8",str(ROOT/"setup.py"),*opts],
                                 env=self.env,cwd=self.home,input=b"",capture_output=True,timeout=30)
         self.assertEqual(result.returncode,rc,result.stdout+result.stderr)
+        self.assertNotIn(b"Traceback",result.stdout+result.stderr)
         return result.stdout
 
     def test_fresh_repeat_and_conflict(self):
@@ -53,6 +55,88 @@ class Bootstrap(unittest.TestCase):
         script.write_bytes(b"local edit")
         self.call("--apply","--no-path",rc=2)
         self.assertEqual(script.read_bytes(),b"local edit")
+
+    def test_empty_settings_initialize_and_repeat(self):
+        cfg = self.home/".gemini/config"
+        cfg.mkdir(parents=True)
+        mcp, hooks = cfg/"mcp_config.json", cfg/"hooks.json"
+        mcp.touch()
+        hooks.write_bytes(b"\xef\xbb\xbf \r\n")
+        self.assertEqual(setup.registered_python(self.home), sys.executable)
+        self.call("--apply","--no-path")
+        before = mcp.read_bytes(), hooks.read_bytes()
+        entry = json.loads(before[0])["mcpServers"]["claude-relay"]
+        self.assertEqual(entry["command"], sys.executable)
+        self.assertEqual(entry["args"][-1], str(self.work/"team/bridge.py"))
+        self.assertIn("ai-relay-chat-level", json.loads(before[1]))
+        self.call("--apply","--no-path")
+        self.assertEqual((mcp.read_bytes(), hooks.read_bytes()), before)
+
+    def test_check_leaves_blank_settings_for_apply_to_repair(self):
+        cfg = self.home/".gemini/config"
+        mcp, hooks = cfg/"mcp_config.json", cfg/"hooks.json"
+        self.call("--apply","--no-path")
+        configs = {p: json.loads(p.read_bytes()) for p in (mcp, hooks)}
+        configs[mcp]["mcpServers"]["personal"] = {"command": "other"}
+        configs[hooks]["personal"] = {"PreInvocation": []}
+        for blank, raw, neighbor in ((mcp, b"", hooks), (hooks, b"", mcp),
+                                     (hooks, b" \t\r\n", mcp), (mcp, b"\xef\xbb\xbf", hooks)):
+            with self.subTest(file=blank.name, raw=raw):
+                blank.write_bytes(raw)
+                original = json.dumps(configs[neighbor]).encode()
+                neighbor.write_bytes(original)
+                before = {p: p.stat().st_mtime_ns for p in self.home.rglob("*")}
+                self.assertIn(b"--apply", self.call("--check",rc=2))
+                self.assertEqual({p: p.stat().st_mtime_ns for p in self.home.rglob("*")}, before)
+                self.assertEqual(blank.read_bytes(), raw)
+                self.call("--apply","--no-path")
+                self.assertIn("claude-relay", json.loads(mcp.read_bytes())["mcpServers"])
+                self.assertIn("ai-relay-chat-level", json.loads(hooks.read_bytes()))
+                self.assertEqual(neighbor.read_bytes(), original)
+
+    def test_malformed_nonempty_settings_stop_before_registration(self):
+        cfg = self.home/".gemini/config"
+        cfg.mkdir(parents=True)
+        mcp, hooks = cfg/"mcp_config.json", cfg/"hooks.json"
+        for broken, other in ((mcp, hooks), (hooks, mcp)):
+            with self.subTest(file=broken.name):
+                raw = b'\xef\xbb\xbf \n{"personal":'
+                broken.write_bytes(raw)
+                other.write_bytes(b"{}")
+                self.assertIn(broken.name.encode(), self.call("--apply","--no-path",rc=2))
+                self.assertEqual(broken.read_bytes(), raw)
+                self.assertEqual(other.read_bytes(), b"{}")
+                self.assertFalse((cfg/"skills").exists())
+                self.assertFalse((self.bin/("claude-2.cmd" if WIN else "claude-2")).exists())
+
+    def test_retry_upgrades_only_the_exact_previous_installer(self):
+        installer = self.work/"install_relay.py"
+        bridge = self.work/"team/bridge.py"
+        previous = b"# previous release\n"
+        with (setup.source_archive() as archive,
+              patch.object(setup, "PREVIOUS_INSTALLER_SHA256", hashlib.sha256(previous).hexdigest()),
+              patch("builtins.print")):
+            archive.extractall(self.work.parent)
+            current = installer.read_bytes()
+            bridge_original = bridge.read_bytes()
+            installer.write_bytes(previous)
+            bridge.write_bytes(previous)
+            with self.assertRaises(ValueError):
+                setup.deploy(archive, self.work)
+            self.assertEqual(installer.read_bytes(), previous)
+            self.assertEqual(bridge.read_bytes(), previous)
+            bridge.write_bytes(bridge_original)
+            installer.write_bytes(previous + b"# local edit\n")
+            with self.assertRaises(ValueError):
+                setup.deploy(archive, self.work)
+            self.assertEqual(installer.read_bytes(), previous + b"# local edit\n")
+            installer.write_bytes(previous)
+            if not WIN:
+                installer.chmod(0o750)
+            setup.deploy(archive, self.work)
+            self.assertEqual(installer.read_bytes(), current)
+            if not WIN:
+                self.assertEqual(installer.stat().st_mode & 0o777, 0o750)
 
     def test_commands_only_and_foreign_environment(self):
         self.env["CLAUDE_CONFIG_DIR"]="alternate"

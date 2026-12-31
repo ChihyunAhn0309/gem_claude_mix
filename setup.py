@@ -17,8 +17,11 @@ sys.path.insert(0, str(ROOT))
 from command_paths import install_commands, _wrapper
 
 # The portable four-file release used a ZIP. GitHub exposes its individual sources.
-DIGEST = "d0bb3e163e01bfd13fbba785394b660f10ac7a3458faa36096126866b2f14729"
+DIGEST = "1c2aea692b5bbc2095df05b66046c452d20bb9f971d27cfa21b2b388dfc0881d"
 ARCHIVE = ROOT / "AI-Relay.zip"
+# 310a513 may have deployed the entire tree before registration encountered
+# an empty settings file. Only this exact installer may be upgraded in place.
+PREVIOUS_INSTALLER_SHA256 = "fed04ed87123d039c473c77980c31f4b624a8adee3b24ee6cfedd8983f8d7b40"
 
 
 def source_archive():
@@ -62,16 +65,37 @@ def regular_path(path, *, directory):
 
 
 def deploy(archive, dest):
-    # A re-run may finish registration after installing the two CLIs. Never merge releases.
+    # Check the whole installation before touching even a known older file.
     if regular_path(dest, directory=True):
+        upgrade = None
         for entry in archive.infolist():
             path = dest.parent / entry.filename
             for parent in path.parents:
                 if parent == dest:
                     break
                 regular_path(parent, directory=True)
-            if not regular_path(path, directory=False) or path.read_bytes() != archive.read(entry):
-                raise ValueError(f"기존 설치본과 달라 덮어쓰지 않았습니다. {path}")
+            installed = path.read_bytes() if regular_path(path, directory=False) else None
+            expected = archive.read(entry)
+            if installed == expected:
+                continue
+            if (entry.filename == "AI-Relay/install_relay.py" and installed is not None
+                    and hashlib.sha256(installed).hexdigest() == PREVIOUS_INSTALLER_SHA256):
+                upgrade = (path, installed, expected)
+                continue
+            raise ValueError(f"기존 설치본과 달라 덮어쓰지 않았습니다. {path}")
+        if upgrade:
+            path, old, new = upgrade
+            with tempfile.TemporaryDirectory(dir=dest, prefix=".relay-update-") as work:
+                pending = Path(work) / path.name
+                pending.write_bytes(new)
+                if not (regular_path(dest, directory=True) and regular_path(path, directory=False)
+                        and path.read_bytes() == old):
+                    raise ValueError("등록기가 설치 중 변경돼 중지했습니다.")
+                if os.name != "nt":
+                    pending.chmod(path.stat().st_mode & 0o777)
+                os.replace(pending, path)
+            print("기존 310a513 등록기를 갱신했습니다. 나머지 배포 파일은 그대로 유지합니다.")
+            return
         print("기존 배포 파일이 모두 일치합니다. 등록 상태를 다시 확인합니다.")
         return
     dest.parent.mkdir(mode=0o700, exist_ok=True)
@@ -97,15 +121,31 @@ def native_paths():
                  for paths in (claude, agy))
 
 
+def _settings(path):
+    # Read-only bootstrap probe. The installed registration module performs
+    # full validation including duplicate keys before any settings are merged.
+    if not regular_path(path, directory=False):
+        return {}
+    raw = path.read_bytes()
+    if not raw.removeprefix(b"\xef\xbb\xbf").strip(b" \t\r\n"):
+        return {}
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        raise ValueError(f"{path.name} JSON을 읽을 수 없어 원본을 유지했습니다. 내용을 확인하세요.") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} 형식을 확인하세요.")
+    return data
+
+
 def registered_python(home):
     # Linux can report /bin/python3 and /usr/bin/python3 on consecutive SSH
     # sessions. Keep the registered spelling only for an identical directory
     # and executable, never a different virtual environment or version.
     current = Path(sys.executable)
     config = home / ".gemini/config/mcp_config.json"
-    if os.name != "nt" and regular_path(config, directory=False):
-        obj = json.loads(config.read_bytes())
-        servers = obj.get("mcpServers") if isinstance(obj, dict) else None
+    if os.name != "nt":
+        servers = _settings(config).get("mcpServers")
         entry = servers.get("claude-relay") if isinstance(servers, dict) else None
         if isinstance(entry, dict) and isinstance(entry.get("command"), str):
             old = Path(entry["command"])
@@ -118,8 +158,9 @@ def registered_python(home):
 
 def check_registration(home, dest, registration):
     config = home / ".gemini/config"
-    hook = json.loads((config / "hooks.json").read_bytes()).get(registration.HOOK_NAME)
-    entry = json.loads((config / "mcp_config.json").read_bytes()).get("mcpServers", {}).get("claude-relay")
+    hook = _settings(config / "hooks.json").get(registration.HOOK_NAME)
+    servers = _settings(config / "mcp_config.json").get("mcpServers")
+    entry = servers.get("claude-relay") if isinstance(servers, dict) else None
     skills = registration.shortcuts.render((dest / "team/SKILL.md").read_bytes())
     if (not hook or not entry or any((config / "skills" / n / "SKILL.md").read_bytes() != body
                                      for n, body in skills.items())):
@@ -248,7 +289,12 @@ def main():
                 raise ValueError("계정 명령과 MCP의 CLI 경로가 다릅니다.")
             registration._check_path(home / ".gemini/config/mcp_config.json")
             python = registered_python(home)
-            registration.register(home, dest, python, bridge.LEDGER.parent.parent, False)
+            try:
+                registration.register(home, dest, python, bridge.LEDGER.parent.parent, False)
+            except json.JSONDecodeError as exc:
+                # --check can still be using 310a513 on disk before the first
+                # --apply. It must not upgrade files just to report the issue.
+                raise ValueError("MCP 또는 훅 JSON을 확인하세요. 빈 설정 파일은 --apply로 등록할 수 있습니다.") from exc
             if args.check:
                 check_registration(home, dest, registration)
                 if args.with_codex:

@@ -61,6 +61,12 @@ Set-Location gem_claude_mix
 
 설치 후 터미널과 실행 중인 Antigravity를 다시 엽니다. VS Code 터미널에서 경로가 갱신되지 않으면 편집기 전체를 다시 시작하세요.
 
+### 111개 파일을 복사한 뒤 등록이 멈춘 경우
+
+이전 버전 310a513에서 빈 `mcp_config.json` 또는 `hooks.json` 때문에 멈췄다면 설정 파일이나 설치 폴더를 지우지 마세요. 같은 사용자로 기존 Git 저장소 폴더에서 `git pull --ff-only` 후 위 설치 명령을 다시 실행하세요. ZIP으로 받았다면 새 ZIP을 별도 폴더에 풀고 그곳에서 실행합니다. Linux Bash는 `source ./install.sh`, Windows PowerShell은 `.\INSTALL-WINDOWS.cmd`입니다.
+
+빈 파일과 UTF-8 BOM·JSON 공백만 있는 파일은 초기 설정으로 처리합니다. 내용이 있는 잘못된 JSON은 덮어쓰지 않습니다. 이전 등록기만 달라진 경우 310a513 원본과 나머지 배포 파일이 모두 일치할 때에만 등록기를 갱신합니다. 다른 파일에 직접 수정한 부분이 있으면 차이를 먼저 확인하세요. `--check`는 설치 상태만 확인합니다.
+
 ### 설치와 로그인
 
 - Linux는 `python3`, Bash, curl을 사용합니다. Windows는 `py -3` 또는 `python`을 사용합니다. [Claude Code 설치 조건](https://code.claude.com/docs/en/setup)과 [Antigravity CLI 지원 환경](https://antigravity.google/docs/getting-started/?tab=cli)을 확인하세요. Relay 실행에는 별도 pip 패키지가 필요 없습니다.

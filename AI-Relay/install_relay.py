@@ -135,7 +135,14 @@ def _check_path(path, *, directory=False):
 def _config(path):
     _check_path(path)
     raw = path.read_bytes() if path.exists() else None
-    data = json.loads(raw,object_pairs_hook=_unique) if raw is not None else {}
+    # A newly created settings file can still be empty. Keep its exact old
+    # bytes for _replace, which distinguishes an existing file from no file.
+    if raw is None or not raw.removeprefix(b"\xef\xbb\xbf").strip(b" \t\r\n"):
+        return raw, {}
+    try:
+        data = json.loads(raw,object_pairs_hook=_unique)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        raise ValueError(f"{path.name} JSON을 읽을 수 없어 원본을 유지했습니다. 내용을 확인하세요.") from exc
     if not isinstance(data,dict):
         raise ValueError(f"{path.name} 형식을 확인하세요.")
     # Validate even unchanged settings. Python's decoder also accepts NaN/Inf.
