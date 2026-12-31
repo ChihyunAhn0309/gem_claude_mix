@@ -7,12 +7,22 @@ QUARANTINE_REASONS = frozenset({
     "double_slash_filter", "instruction_filter",
 })
 
-# Keep the union of the bridge and adapter checks on outgoing assignments.
-SECRET = re.compile(
+# Outgoing prose needs a preceding word and a complete sentence on that line.
+# A field starting with "authorization:" stays blocked, even with an empty value.
+# Only answers can use the lowercase phrase as a standalone explanation.
+_AUTH_PROSE = (
+    r"authorization: (?!(?:basic|bearer|token|digest|negotiate|ntlm|oauth|dpop|apikey|signature|aws"
+    r"|hoba|mutual|vapid|gnap|concealed)\b)"
+    r"[a-z]{2,15}(?: +[a-z]{2,15}){2,}")
+_AUTH_SENTENCE = rf"(?m-i:(?<=[a-z][a-z] ){_AUTH_PROSE}\.[ \t]*\r?$)"
+_AUTH_EXPLANATION = rf"(?m-i:^{_AUTH_PROSE}\.?[ \t]*\r?$)"
+_AUTH_HEADER = r"""authorization["']?\s*[:=]"""
+_CREDENTIAL = (
     r"-----BEGIN .*PRIVATE KEY|sk-[\w-]{18,}|gh[pousr]_\w{20,}|github_pat_\w{18,}"
     r"|AIza[\w-]{30,}|AKIA[A-Z0-9]{16}|bearer\s+[\w.+/=-]{8,}"
-    r"""|(?:api[_-]?key|password|secret|(?:access|refresh)[_-]?token|authorization)["']?\s*[:=]\s*\S""",
-    re.I)
+    r"""|(?:api[_-]?key|password|secret|(?:access|refresh)[_-]?token)["']?\s*[:=]\s*\S""")
+SECRET = re.compile(rf"{_CREDENTIAL}|(?!{_AUTH_SENTENCE}){_AUTH_HEADER}", re.I)
+_ANSWER_SECRET = re.compile(rf"{_CREDENTIAL}|(?!{_AUTH_SENTENCE}|{_AUTH_EXPLANATION}){_AUTH_HEADER}", re.I)
 PRIVATE_DETAIL = re.compile(
     r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w+|[a-z]:[\\/]|\\\\|file://|https?://|~[\\/]"
     r"|/(?:home|users|mnt|var|tmp|root|etc|opt|srv|proc|private|run|usr|volumes)/"
@@ -88,7 +98,7 @@ def classify(text: object) -> str | None:
         return "missing_answer"
     if len(text) > 24000:
         return "oversize"
-    if SECRET.search(text):
+    if _ANSWER_SECRET.search(text):
         return "secret_filter"
     if untrusted_answer(text):
         return "instruction_filter"

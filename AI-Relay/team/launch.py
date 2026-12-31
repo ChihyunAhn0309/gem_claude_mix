@@ -471,12 +471,20 @@ def report_workers(batch, level, accounts="dual",plan=None, *, observation=None)
         peer=peer if isinstance(peer,dict) else {}
         tokens=peer.get("tokens")
         tokens=tokens if isinstance(tokens,dict) else {}
-        observed=(peer.get("status")=="ok" and peer.get("requested_model")==plan["peer"]
+        observed=(peer.get("requested_model")==plan["peer"]
                   and peer.get("role")=="replicator" and peer.get("tools_allowed") is False
                   and peer.get("requested_effort")==plan["peer"].rsplit("-",1)[1]
                   and tokens.get("model")==plan["peer"] and type(tokens.get("total")) is int and tokens["total"]>0)
-        ok=ok and observed
+        ok=ok and observed and peer.get("status")=="ok"
         print(f"추가 검산 모델  {plan['peer']}  ·  관측 토큰 {tokens['total']:,}" if observed else "추가 검산 응답 미확인")
+        if peer.get("status")=="quarantined":
+            print("    추가 검산 응답 격리 · 원문 미저장")
+        elif peer.get("output_notice") in bridge.SUSPECTED_TRUNCATION or peer.get("status")=="truncation_suspected":
+            ok=False
+            print("    추가 검산 코드 일부가 잘렸을 가능성이 있어 완료 판정을 보류합니다.")
+        elif peer.get("output_notice")=="truncated":
+            ok=False
+            print("    추가 검산 응답이 출력 한도에서 중단됐습니다.")
     if observation is not None and not plan.get("study_arm"):
         observation["relay_team"]=relay_status.participants(record) if ok else "분업 미확인"
     if ok:

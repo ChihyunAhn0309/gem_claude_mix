@@ -187,6 +187,25 @@ def _peer(data):
     return None
 
 
+def _panel_sample(data):
+    peer = data.get("peer")
+    peer = peer if isinstance(peer, dict) else {}
+    notice = peer.get("output_notice")
+    suspected = notice in bridge.SUSPECTED_TRUNCATION or peer.get("status") == "truncation_suspected"
+    return dict(total=_peer(data), suspected=suspected, stopped=notice == "truncated")
+
+
+def _panel_stats(samples):
+    text = _stats([s["total"] for s in samples])
+    suspected = sum(s["suspected"] for s in samples)
+    stopped = sum(s["stopped"] for s in samples)
+    if suspected:
+        text += f" · 응답 잘림 의심 {suspected}건"
+    if stopped:
+        text += f" · 한도 중단 기록 {stopped}건"
+    return text
+
+
 def _stats(values):
     known = [v for v in values if v is not None]
     if not known:
@@ -314,6 +333,9 @@ def _worker_lines(workers):
                 codex_header = True
             job = "보조 검산" if role == "peer" else "주 연구"
             lines.append(f"    {job} · {role} · {effort} · {status}")
+            suspected = sum(w["suspected"] for w in items)
+            if suspected:
+                lines.append(f"      응답 잘림 의심 {suspected}건")
         else:
             cap = f"{limit:,}" if limit is not None else "미기록"
             stops = sum(w["stopped"] for w in items)
@@ -378,11 +400,12 @@ def summary(days=7, *, now=None):
         if row.get("study_arm"):
             route="비교시험 "+row["study_arm"]+" · "+route
         lead = row["usage"]["total_tokens"]
-        peer = _peer(data) if row["panel"] else None
+        peer = _panel_sample(data) if row["panel"] else None
         if row["panel"]:
             peers.append(peer)
         outcome = row.get("outcome", "unknown")
-        if outcome == "complete" and any(w["suspected"] or w["stopped"] for w in workers):
+        if outcome == "complete" and (any(w["suspected"] or w["stopped"] for w in workers)
+                                      or peer and (peer["suspected"] or peer["stopped"])):
             outcome = "unverified"
         mode = (row["level"], row["gemini_model"], row["resumed"], row.get("theory", False), row["panel"],
                 row["analyst"] or "?", row["critic"] or "?", row.get("accounts", "unknown"),
@@ -400,7 +423,7 @@ def summary(days=7, *, now=None):
         lines.append(f"실행기 {len(totals)}건 · 작업자 원장 연결 {linked}건 · 미연결 {len(totals)-linked}건")
         lines.append("기간 전체 총괄  " + _stats(totals))
         if peers:
-            lines.append("기간 전체 추가 검산  " + _stats(peers))
+            lines.append("기간 전체 추가 검산  " + _panel_stats(peers))
         for account, values in sorted(account_totals.items()):
             name = "Codex" if account == "GPT" else f"Claude {account}"
             lines.append(f"기간 전체 {name}  " + _stats(values))
@@ -428,7 +451,7 @@ def summary(days=7, *, now=None):
                 lines.append("      세부 토큰 미확인")
             if panel:
                 name = "Carbon" if label.startswith("neon") else "Neon"
-                lines.append(f"    {name} 검산  {_stats([s[1] for s in samples])}")
+                lines.append(f"    {name} 검산  {_panel_stats([s[1] for s in samples])}")
             lines.extend(_worker_lines(w for _, _, jobs in samples for w in jobs))
     if invalid:
         lines.append(f"읽을 수 없는 기록 {invalid}건을 제외했습니다.")
@@ -450,16 +473,20 @@ def summary(days=7, *, now=None):
     for source, samples in sorted(separate.items()):
         lines.append(f"\n{SOURCES[source]} · 총괄 미연결 {len(samples)}건 · 원장 시작 시각 기준")
         routes = Counter()
+        panel_samples = []
         for data, workers in samples:
             status = STATUSES.get(data.get("status"), "상태 미확인")
-            if data.get("status") == "ok" and any(w["suspected"] or w["stopped"] for w in workers):
+            peer = _panel_sample(data) if data.get("panel") is True else None
+            if peer:
+                panel_samples.append(peer)
+            if data.get("status") == "ok" and (any(w["suspected"] or w["stopped"] for w in workers)
+                                                or peer and (peer["suspected"] or peer["stopped"])):
                 status = "미검증"
             routes[_assignment(data, workers), status] += 1
         for (route, status), n in sorted(routes.items()):
             lines.append(f"  {route} · {status} {n}건")
-        panel_totals = [_peer(data) for data, _ in samples if data.get("panel") is True]
-        if panel_totals:
-            lines.append("    Gemini 추가 검산  " + _stats(panel_totals))
+        if panel_samples:
+            lines.append("    Gemini 추가 검산  " + _panel_stats(panel_samples))
         lines.extend(_worker_lines(w for _, jobs in samples for w in jobs))
     if bad_ledgers:
         lines.append(f"확인할 수 없는 Codex 또는 Claude 배치 {bad_ledgers}건 제외")

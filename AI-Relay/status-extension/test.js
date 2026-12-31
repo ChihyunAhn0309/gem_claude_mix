@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
-const { filename, readDigit, readIndicator, attach } = require('./extension')._test;
+const { filename, readIndicator, attach } = require('./extension')._test;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const digest = s => createHash('sha256').update(s).digest('hex') + '.level';
@@ -55,58 +55,44 @@ function fixture(initial, rows = new Map(), config = {}) {
   assert.equal(filename('not-absolute', false), null);
 
   const stat = { isFile: () => true, size: 1, nlink: 1, mtimeMs: 777, dev: 1, ino: 2 };
-  const fakeIO = value => ({ lstat: async () => stat, open: async () => ({
-    stat: async () => stat, close: async () => {}, read: async buf => ({ bytesRead: buf.write(value) })
-  }) });
-  assert.deepEqual(await readDigit('sample', fakeIO('0')), { digit: 0, mtime: 777 });
-  for (const v of ['6', 'a', '', '1\n']) assert.equal(await readDigit('sample', fakeIO(v)), null);
-
   const opened = [];
-  function pair(digit, model, before = {}, after = {}) {
-    const data = Buffer.from(model ?? '', 'latin1');
-    const meta = { ...stat, ino: 3, size: data.length, mtimeMs: 3000, ...before };
-    const level = { ...stat, mtimeMs: 5000 };
+  function record(value, before = {}, after = {}) {
+    const data = Buffer.from(value, 'latin1');
+    const meta = { ...stat, size: data.length, mtimeMs: 5000, ...before };
     return readIndicator('sample.level', {
       lstat: async file => {
-        if (file === 'sample.level') return level;
-        if (file === 'sample.model' && model !== undefined) return meta;
-        throw Error('ENOENT');
-      },
-      open: async file => {
         opened.push(file);
-        const isModel = file === 'sample.model';
-        return {
-          stat: async () => isModel ? { ...meta, ...after } : level,
-          read: async buf => ({ bytesRead: isModel ? data.copy(buf) : buf.write(digit) }),
-          close: async () => {}
-        };
-      }
+        return meta;
+      },
+      open: async file => ({
+        stat: async () => ({ ...meta, ...after }),
+        read: async buf => ({ bytesRead: data.copy(buf) }),
+        close: async () => {}
+      })
     });
   }
   const good = '3 neon high match';
   const legacy = { digit: 3, mtime: 5000 };
-  assert.deepEqual(await pair('0', good), { digit: 0, mtime: 5000 });
-  assert.deepEqual(await pair('6', good), null);
+  assert.deepEqual(await record('0'), { digit: 0, mtime: 5000 });
+  assert.deepEqual(await record('3'), legacy);
   assert.deepEqual(opened, ['sample.level', 'sample.level']);
-  assert.deepEqual(await pair('3'), legacy);
-  for (const before of [{ nlink: 2 }, { isFile: () => false }, { size: 27 }]) {
-    assert.deepEqual(await pair('3', good, before), legacy);
+  for (const before of [{ nlink: 2 }, { isFile: () => false }, { size: 27 },
+    { size: good.length - 1 }, { size: good.length + 1 }]) {
+    assert.equal(await record(good, before), null);
   }
-  assert.ok(!opened.includes('sample.model'));
-  assert.deepEqual(await pair('3', good, { size: good.length - 1 }), legacy);
-  assert.deepEqual(await pair('3', good, { size: good.length + 1 }), legacy);
   for (const after of [{ dev: 2 }, { ino: 4 }, { nlink: 2 }, { size: 18 }, { isFile: () => false },
-    { mtimeMs: 2999 }, { mtimeMs: 5001 }, { mtimeMs: NaN }]) {
-    assert.deepEqual(await pair('3', good, {}, after), legacy);
+    { mtimeMs: NaN }]) {
+    assert.equal(await record(good, {}, after), null);
   }
-  for (const v of ['0 neon high match', '2 neon high match', '3 Neon high match', '3 test high match',
+  for (const v of ['0 neon high match', '6', 'a', '', '1\n', '3 Neon high match', '3 test high match',
     '3 neon HIGH match', '3 neon high ok', '3 neon  high match', '3 neon unknown match',
-    '3 \xEEeon high match', good + '\n', good + '\0', good + ' extra']) {
-    assert.deepEqual(await pair('3', v), legacy);
+    '5 unknown high match', '3 \xEEeon high match', good + '\n', good + '\0', good + ' extra']) {
+    assert.equal(await record(v), null);
   }
-  assert.deepEqual(await pair('3', good), { ...legacy, model: { family: 'neon', power: 'high', verdict: 'match' } });
-  assert.equal((await pair('5', '5 hydrogen unknown unknown')).model.family, 'hydrogen');
-  assert.equal((await pair('3', '3 neon low low')).model.verdict, 'low');
+  assert.deepEqual(await record(good), { ...legacy, model: { family: 'neon', power: 'high', verdict: 'match' } });
+  assert.equal((await record('5 hydrogen unknown unknown')).model.family, 'hydrogen');
+  assert.equal((await record('3 neon low low')).model.verdict, 'low');
+  assert.ok(opened.every(name => name === 'sample.level'));
 
   const both = folders('A', 'B');
   const [a,b] = both.map(f => filename(f.uri.fsPath));
@@ -121,8 +107,8 @@ function fixture(initial, rows = new Map(), config = {}) {
   ui.watchers[0].notify('change', 'unrelated.model');
   await wait(90);
   assert.equal(ui.reads.length, 2);
-  rows.set(a, await pair('3', good));
-  ui.watchers[0].notify('rename', a.replace(/\.level$/, '.model'));
+  rows.set(a, await record(good));
+  ui.watchers[0].notify('rename', a);
   await wait(90);
   assert.equal(ui.bar.text, 'Relay 최근 L3 · Neon High');
   assert.match(ui.bar.tooltip, /L3 권장 강도와 일치/);
@@ -133,15 +119,15 @@ function fixture(initial, rows = new Map(), config = {}) {
     ['5 carbon high match', 'L5 · Carbon High', /Carbon High\(상한\)/],
     ['2 unknown unknown unknown', 'L2 · 강도 미확인', /확인할 수 없습니다/],
     ['2 helium max unknown', 'L2 · Helium Max · 비교 미확인', /확인할 수 없습니다/],
-    ['3 neon high match\n', 'L3', /최근 기록/]
+    ['3', 'L3', /최근 기록/]
   ]) {
-    rows.set(a, await pair(value[0], value, { mtimeMs: 5000 }));
+    rows.set(a, await record(value));
     ui.callbacks.focus({ focused: true });
     await tick();
     assert.equal(ui.bar.text, 'Relay 최근 ' + text);
     assert.match(ui.bar.tooltip, tip);
   }
-  rows.set(a, await pair('3', good));
+  rows.set(a, await record(good));
   rows.set(b, { digit: 0, mtime: 5001 });
   ui.watchers[0].notify('rename', b);
   await wait(90);
@@ -189,5 +175,5 @@ function fixture(initial, rows = new Map(), config = {}) {
   await tick();
   assert.equal(race.bar.text, 'Relay 최근 —');
   race.close();
-  console.log('PASS: hashing, strict bytes, file safety, model pairing, warnings, newest root, changes, copy only, scope, missing folder, races');
+  console.log('PASS: hashing, strict bytes, file safety, atomic model record, warnings, newest root, changes, copy only, scope, missing folder, races');
 })().catch(e => { console.error(e); process.exitCode = 1; });

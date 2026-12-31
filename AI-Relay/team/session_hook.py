@@ -19,6 +19,7 @@ else:
 PREFIX = re.compile(r"^/r([1-5]|off)(?=\s|$)", re.ASCII)
 EXPLICIT_TEAM = re.compile(r"^/claude-team(?=\s|$)(?:\s+L([1-5])(?=\s|$))?(?:\s+([AB]|dual)(?=\s|$))?")
 BAD_STATE = "AI Relay cannot confirm this chat's level. Send /r1 through /r5 again or /roff."
+STALE = "AI Relay blocked a late event for an earlier user turn. Do not retry."
 OFF = ("AI Relay is OFF in this conversation. Cancel older /r defaults. No delegation on "
        "this command or subsequent messages unless the user explicitly requests it again.")
 LABELS = relay_status.LABELS
@@ -109,14 +110,10 @@ def _indicator(payload, folder, level):
             canonical = os.path.normcase(os.path.normpath(os.path.abspath(name)))
             key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             path = _path(folder.parent/"indicators",key,True)
-            # An old indicator reads only the digit. The new one requires a
-            # recent matching pair. Display metadata never authorizes a call.
-            if level:
-                try:
-                    _save(path.with_suffix(".model"),relay_status.indicator(level,payload.get("modelName")))
-                except (OSError,ValueError):
-                    pass
-            _save(path,level)
+            # One atomic display record per workspace. Chat routing still uses
+            # its own separate digit. Never pair a new level with a stale model.
+            record=relay_status.indicator(level,payload.get("modelName")) if level else "0"
+            _save(path,record)
         except (OSError,ValueError):
             pass
 
@@ -133,14 +130,16 @@ def _turn_path(conversation_id,folder,create=False):
 
 
 _TURN = rb"([a-f0-9]{24}) ([a-f0-9]{64}|-) ([a-f0-9]{64})"
-_CLAIM = rb"([a-f0-9]{64}) ([a-zA-Z0-9_-]{3,64}) (opus|astra|-) ([1-5]) ([a-f0-9]{64}) (manual|chat)(?: ([a-z0-9-]{1,32}))?"
+_RETIRED_LIMIT = 64
+_CLAIM = (rb"([a-f0-9]{64}) ([a-zA-Z0-9_-]{3,64}) (opus|astra|-) ([1-5]) ([a-f0-9]{64}) "
+          rb"(manual|chat)(?: ([a-z0-9-]{1,32})(?: ([a-f0-9]{64}))?)?")
 
 
 def _record(path, pattern):
     if path is None or not _checked(path,False):
         return None
     with path.open("rb") as stream:
-        match = re.fullmatch(pattern,stream.read(256))
+        match = re.fullmatch(pattern,stream.read(320))
     if not match:
         raise ValueError("invalid local turn")
     return tuple((field or b"unknown").decode("ascii") for field in match.groups())
@@ -170,6 +169,19 @@ def _request(payload):
     return "-"
 
 
+def _retired(folder,key):
+    """Only the most recent completed user ID hashes, scoped to this chat."""
+    path=_path(folder.parent/"chat-retired",key,False)
+    if path is None or not _checked(path,False):
+        return []
+    with path.open("rb") as stream:
+        # No trailing newline. Read one byte past the largest valid record.
+        entries=stream.read(65*_RETIRED_LIMIT).split(b"\n")
+    if len(entries)>_RETIRED_LIMIT or any(not re.fullmatch(rb"[0-9a-f]{64}",item) for item in entries):
+        raise ValueError("invalid retired turns")
+    return [item.decode("ascii") for item in entries]
+
+
 def _new_turn(path,request,text):
     tag=os.urandom(12).hex()
     return _reserve(path,(tag,request,_digest(tag,text)),_TURN)
@@ -177,6 +189,15 @@ def _new_turn(path,request,text):
 
 def _claim_path(folder,tag,create=False):
     return _path(folder.parent/"chat-claims",tag,create)
+
+
+def _current_turn(path,folder):
+    current=_record(path,_TURN)
+    if current and current[1]=="-":
+        claim=_record(_claim_path(folder,current[0]),_CLAIM)
+        if claim and claim[0]==path.stem and claim[7]!="unknown":
+            return current[0],claim[7],current[2]
+    return current
 
 
 def _claim_turn(conversation_id,folder,args,level,text,request,model):
@@ -194,7 +215,11 @@ def _claim_turn(conversation_id,folder,args,level,text,request,model):
     fields=(path.stem,batch,args.get("primary","-"),str(level),_digest(effective),mode,relay_status.normalized(model))
     if fields[2] not in ("opus","astra","-"):
         return False
-    if (_reserve(_claim_path(folder,tag,True),fields,_CLAIM)==fields
+    # Some hosts first report a stable ID on the tool event. Bind it in
+    # the immutable claim without replacing a potentially newer marker.
+    proposed=fields+(request,) if identity=="-" and request!="-" else fields
+    saved=_reserve(_claim_path(folder,tag,True),proposed,_CLAIM)
+    if (saved and saved[:7]==fields and (len(saved)==7 or saved[7]=="unknown" or request in ("-",saved[7]))
             and _record(path,_TURN)==(tag,identity,prompt)):
         return tag
     return False
@@ -212,14 +237,17 @@ def authorized_turn(args,folder=None):
         claim=_record(_claim_path(folder,tag),_CLAIM)
         if not claim:
             return False
-        key,batch,owner,level,digest,mode,_=claim
+        key,batch,owner,level,digest,mode,_,_=claim
         if (digest!=_digest(args) or batch!=args.get("batch") or owner!=args.get("primary","-")
                 or int(level)!=args.get("level",DEFAULT_LEVEL)):
             return False
         if mode=="chat" and _read(_path(folder,key,False))!=int(level):
             return False
         current=_record(_path(folder.parent/"chat-turns",key,False),_TURN)
-        return bool(current and current[0]==tag)
+        if not current or current[0]!=tag:
+            return False
+        request=claim[7] if claim[7]!="unknown" else current[1]
+        return request=="-" or request not in _retired(folder,key)
     except (OSError,ValueError,TypeError,RecursionError):
         return False
 
@@ -231,7 +259,7 @@ def observed_lead(tag,folder=None):
     try:
         claim=_record(_claim_path(folder or _local_dir(),tag),_CLAIM)
         if claim:
-            return relay_status.normalized(claim[-1])
+            return relay_status.normalized(claim[6])
     except (ValueError,OSError):
         pass
     return "unknown"
@@ -285,7 +313,7 @@ def _receipt(conversation_id,folder,*,for_owner=False):
     claim=_record(_claim_path(folder,tag),_CLAIM)
     if not claim or claim[0]!=path.stem:
         return None
-    _,batch,owner,level,_,mode,_=claim
+    _,batch,owner,level,_,mode,_,_=claim
     if for_owner and mode=="manual":
         return None
     directory=path.parent.parent/"runs"
@@ -304,10 +332,15 @@ def _receipt(conversation_id,folder,*,for_owner=False):
 def previous_primary(conversation_id,folder=None):
     try:
         data=_receipt(conversation_id,folder,for_owner=True)
-        if (data and data.get("primary") in ("opus","astra") and data.get("status")=="ok"
-                and data.get("accounts")=="dual" and data.get("opus")=="mixed" and data.get("panel") is False
-                and _verified_workers(data,data["primary"],data["level"])):
-            return data["primary"]
+        if (data and data.get("status")=="ok" and data.get("accounts")=="dual"
+                and data.get("opus")=="mixed" and data.get("panel") is False):
+            # Claude-only app calls can omit primary. Require a verified A
+            # worker in a primary role, even at levels allowing B alone.
+            owner=data.get("primary")
+            if "primary" not in data and "astra" not in data:
+                owner="opus"
+            if owner in ("opus","astra") and _verified_workers(data,owner,data["level"]):
+                return owner
     except (OSError,ValueError,TypeError,RecursionError):
         pass
     try:
@@ -332,33 +365,45 @@ def remember_primary(conversation_id,primary,folder=None):
 def _begin_turn(conversation_id,folder,text,request,*,off=False,pin=False,active=False):
     """Retire the last grant unless this is a replay of its first invocation."""
     path=_turn_path(conversation_id,folder,pin)
+    current=None
     if path and _checked(path,False):
         # After the first claim, also bind ordinary follow-ups so a late tool
         # event from the prior turn cannot claim the newly opened slot.
         pin=pin or active
         try:
-            tag,identity,prompt=_record(path,_TURN)
+            current=_current_turn(path,folder)
         except ValueError:
             # An old-format or damaged marker cannot authorize a new run.
             path.unlink()
-        else:
-            if not off:
-                if request!="-" and identity!="-":
-                    if request==identity:
-                        return
-                elif prompt==_digest(tag,text):
-                    # Without a stable ID, preserve unfinished work. Once the
-                    # ledger is final, the user may legitimately repeat a prompt.
-                    data=_receipt(conversation_id,folder)
-                    if not data or data.get("status") in (None,"started"):
-                        return
-                confirmed=previous_primary(conversation_id,folder)
-                if confirmed:
-                    remember_primary(conversation_id,confirmed,folder)
-            path.unlink()
-            claim=_claim_path(folder,tag)
-            if claim:
-                claim.unlink(missing_ok=True)
+    if current and not off:
+        tag,identity,prompt=current
+        if request!="-" and identity!="-":
+            if request==identity:
+                return
+        elif prompt==_digest(tag,text):
+            # Without a stable ID, preserve unfinished work. Once the
+            # ledger is final, the user may legitimately repeat a prompt.
+            data=_receipt(conversation_id,folder)
+            if not data or data.get("status") in (None,"started"):
+                return
+    # Persist the old ID before removing its live marker. /roff has no
+    # live marker of its own, so retire its ID in the same atomic write.
+    retiring=[current[1]] if current and current[1]!="-" else []
+    if off and request!="-":
+        retiring.append(request)
+    if retiring:
+        key=_key({"conversationId":conversation_id})
+        recent=_retired(folder,key)+retiring
+        _save(_path(folder.parent/"chat-retired",key,True),"\n".join(recent[-_RETIRED_LIMIT:]))
+    if current:
+        if not off:
+            confirmed=previous_primary(conversation_id,folder)
+            if confirmed:
+                remember_primary(conversation_id,confirmed,folder)
+        path.unlink()
+        claim=_claim_path(folder,current[0])
+        if claim:
+            claim.unlink(missing_ok=True)
     if pin:
         _new_turn(path,request,text)
 
@@ -369,6 +414,10 @@ def _message(text):
 
 def _deny(text):
     return {"decision":"deny","reason":text}
+
+
+def _stop(text):
+    return {"terminationBehavior":"terminate","injectSteps":[{"errorMessage":{"userMessage":text}}]}
 
 
 def _target(payload):
@@ -513,6 +562,14 @@ def handle(payload, folder=None):
     conversation_id=payload["conversationId"]
     try:
         folder = folder if folder is not None else _local_dir()
+        # Check before creating files, changing levels (including /roff),
+        # updating the display or accepting any tool proposal.
+        if request!="-":
+            if request in _retired(folder,key):
+                return _deny(STALE) if target else _stop(STALE)
+            current=_current_turn(_turn_path(conversation_id,folder),folder)
+            if current and request==current[1] and current[2]!=_digest(current[0],text):
+                return _deny(STALE) if target else _stop(STALE)
         path=_path(folder,key,bool(not target and choice))
         if choice=="off":
             if target:
@@ -581,7 +638,7 @@ def handle(payload, folder=None):
         if target:
             return _deny(BAD_STATE)
         if choice:
-            return {"terminationBehavior":"terminate","injectSteps":[{"errorMessage":{"userMessage":BAD_STATE}}]}
+            return _stop(BAD_STATE)
         return {}
 
 

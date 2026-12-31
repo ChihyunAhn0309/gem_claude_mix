@@ -8,8 +8,10 @@ import time
 
 if __package__:
     from . import focused
+    from .code_truncation import looks_truncated
 else:
     import focused
+    from code_truncation import looks_truncated
 
 
 MODELS = ("gemini-4-carbon-high", "gemini-4-neon-xhigh")
@@ -180,14 +182,17 @@ def run_peer(task: str, model: str, timeout: int = 1200) -> dict:
             result["status"] = "unexpected_tool"
         elif proc.returncode or end.get("status") != "SUCCESS" or end.get("error"):
             result["status"] = _failure(stderr + "\n" + str(end.get("error", "")))
-        elif not result["tokens"]:
-            result["status"] = "usage_unconfirmed"
         elif not isinstance(answer, str) or not answer.strip():
             result["status"] = "empty_response"
         elif len(answer) > 24000:
             result["status"] = "oversize_not_forwarded"
-        elif bridge.response_checks.classify(answer):
-            result["status"] = "quarantined"
+        elif reason := bridge.response_checks.classify(answer):
+            result.update(status="quarantined", quarantine_reason=reason)
+        elif not result["tokens"]:
+            result["status"] = "usage_unconfirmed"
+        elif looks_truncated(answer):
+            result.update(status="truncation_suspected", output_notice="truncated_suspected",
+                          answer=answer, answer_chars=len(answer))
         else:
             result.update(status="ok", answer=answer)
     except subprocess.TimeoutExpired:

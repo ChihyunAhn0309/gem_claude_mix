@@ -81,15 +81,37 @@ class StatusTests(unittest.TestCase):
         self.login.assert_not_called()
         self.assertIn("일치", self.hint("same research","gemini-4-neon-xhigh"))
         self.assertIn("과다",self.hint("/r1 continue","gemini-4-neon-high"))
-        pairs=list((self.root/"AI-Relay/indicators").glob("*.model"))
-        self.assertEqual(len(pairs),1)
-        self.assertEqual(pairs[0].read_bytes(),b"1 neon high high")
-        self.assertEqual(pairs[0].with_suffix(".level").read_bytes(),b"1")
+        record,=(self.root/"AI-Relay/indicators").glob("*.level")
+        self.assertEqual(record.read_bytes(),b"1 neon high high")
+        self.assertFalse(record.with_suffix(".model").exists())
         self.assertEqual(h.handle(event("continue",num=1)),{})
         self.assertIn("OFF",self.hint("/roff",None))
-        self.assertEqual(pairs[0].with_suffix(".level").read_bytes(),b"0")
+        self.assertEqual(record.read_bytes(),b"0")
         self.assertEqual(h.handle(event("plain")), {})
         self.invoke.assert_not_called()
+
+    def test_model_switch_never_pairs_an_old_sidecar_with_a_new_request(self):
+        self.hint("/r5 first","gemini-4-neon-xhigh")
+        record,=(self.root/"AI-Relay/indicators").glob("*.level")
+        old=record.with_suffix(".model")
+        old.write_bytes(record.read_bytes())
+        with patch.object(h,"_save",wraps=h._save) as writes:
+            self.hint("/r5 second","gemini-4-carbon-high")
+        self.assertEqual(record.read_bytes(),b"5 carbon high match")
+        self.assertEqual(old.read_bytes(),b"5 neon xhigh match")
+        self.assertEqual([c.args[0] for c in writes.call_args_list
+                          if c.args[0].parent==record.parent],[record])
+        # A failed display write must not roll back the actual chat setting.
+        save=h._save
+        def fail(path,value):
+            if path==record:
+                raise OSError("display unavailable")
+            return save(path,value)
+        with patch.object(h,"_save",side_effect=fail):
+            self.assertIn("L2",self.hint("/r2 next","gemini-4-neon-medium"))
+        self.assertEqual(record.read_bytes(),b"5 carbon high match")
+        self.assertIn("L2",self.hint("continue","gemini-4-neon-medium"))
+        self.assertEqual(record.read_bytes(),b"2 neon medium match")
 
     def test_actual_app_receipt_and_mcp_compaction(self):
         prompt="/r3 Codex 제외하고 공개 검산"

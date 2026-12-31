@@ -129,7 +129,7 @@ python3 -I -B team/launch.py --menu
 ### 등록 결과와 검증
 
 - `--apply`는 사용자 `~/.gemini/config/hooks.json`에 로컬 훅 `ai-relay-chat-level`도 등록한다. 훅은 입력을 로컬에서 처리한다. 단계와 담당, 위임 배치와 턴 표식, 대화·폴더·입력·인자의 해시를 로컬에 둔다. 등록을 마치면 앱을 다시 열고 `/r3`로 시작한다. 실행기의 `--no-codex`와 `--research-id` 사용법은 [연구 운영과 검증](REVIEW.md)을 참고한다. 기존 훅과 충돌하면 중단한다. Antigravity의 전역 훅과 개인 스킬이 활성화된 환경에서 사용한다.
-- VS Code 및 Antigravity IDE의 추가 표시는 `status-extension/ai-relay-indicator-1.1.0.vsix`로 설치한다. 신뢰하는 로컬 작업 폴더의 최근 Relay 단계와 요청 당시의 Gemini 강도가 표시된다. 다른 채팅에 저장된 단계는 바뀌지 않는다. 자세한 사용법은 `status-extension/README.md`를 본다.
+- VS Code 및 Antigravity IDE의 추가 표시는 `status-extension/ai-relay-indicator-1.2.0.vsix`로 설치한다. 신뢰하는 로컬 작업 폴더의 최근 Relay 단계와 요청 당시의 Gemini 강도가 표시된다. 기존 표시기도 새 훅과 함께 1.2.0으로 업데이트한다. 다른 채팅에 저장된 단계는 바뀌지 않는다. 자세한 사용법은 `status-extension/README.md`를 본다.
 
 - `install_relay.py`는 적용 전 확인이다. `--apply`는 사용자 [개인 스킬](https://antigravity.google/docs/skills/) `/claude-team`, `/r1`~`/r5`, `/roff`와 [로컬 MCP](https://antigravity.google/docs/mcp/) `~/.gemini/config/mcp_config.json`의 `mcpServers.claude-relay`를 등록한다. 새 서버의 Python과 `team/bridge.py` 절대 경로, 대기 1,380초를 쓴다. 변경되지 않은 이전 배포본의 공식 스킬은 갱신한다. 동일한 등록은 재사용하고 충돌하거나 잘못된 설정이면 중지한다. 다른 MCP 항목은 유지한다. 파일 등록 후 이미 열려 있는 Antigravity는 새로 시작한다.
 - A는 Team, B는 개인 Pro로 로그인한다. [Claude의 로그인 프로필](https://code.claude.com/docs/en/authentication)을 `~/.claude`와 `~/.claude-2`로 구분한다. `check`에서 `ready`와 `distinct: true`를 확인한다. `--preview`는 배정 표시까지만 수행한다. 로그인·미리보기만으로 MCP 호출까지 검증되지는 않는다.

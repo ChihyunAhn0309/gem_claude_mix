@@ -1,9 +1,13 @@
 """Synthetic fixtures only. These tests never start a worker."""
+import os
 import unittest
+from unittest.mock import patch
 
 if __package__:
-    from . import response_checks as checks
+    from . import bridge, codex_peer, response_checks as checks
 else:
+    import bridge
+    import codex_peer
     import response_checks as checks
 
 
@@ -59,12 +63,77 @@ class TestResponseChecks(unittest.TestCase):
     def test_secret_assignments_and_keys_inside_math(self):
         for text in ("refresh_token=synthetic_dummy", '"refreshToken": "demo"', "REFRESH-TOKEN=demo",
                      "password=demo", "client_secret=synthetic", "secret=x", "api_key=example",
-                     "access_token=demo", "Authorization: demo", "Bearer example1234", "sk-" + "x"*20,
+                     "access_token=demo", "Authorization: demo", "Authorization: Basic dXNlcjpwYXNz",
+                     '{"authorization": "hook writes immutable claim"}', "authorization=hook writes claim",
+                     "Authorization: ABC DEF GHI", "Bearer example1234", "sk-" + "x"*20,
                      "-----BEGIN RSA PRIVATE KEY-----", "ghp_" + "x"*20, "AKIA" + "X"*16):
             with self.subTest(text=text):
                 self.assertTrue(checks.SECRET.search(text))
                 self.assertTrue(checks.UNSAFE.search(text))
                 self.assertEqual(checks.classify(ALIGNED.replace("c &", text + " c &")), "secret_filter")
+
+    @patch.dict(os.environ, clear=True)
+    def test_authorization_prose_is_narrower_on_requests(self):
+        sentence = "Turn-claim authorization: hook writes immutable claim."
+        reply = "authorization: the local hook validates each turn"
+        self.assertFalse(checks.SECRET.search(sentence))
+        self.assertFalse(checks.UNSAFE.search(sentence))
+        job = dict(role="analyst", task=sentence, context="please explain")
+        bridge.validate(dict(action="run", accounts="dual", level=1, batch="privacy", jobs=[job]))
+        with patch.object(codex_peer, "_server") as server:
+            server.return_value.__enter__.return_value.lookup.return_value = []
+            self.assertEqual(codex_peer.run(job, "high", 30)["status"], "effort_unconfirmed")
+            server.assert_called_once()
+        self.assertTrue(checks.SECRET.search(reply))
+        self.assertTrue(checks.UNSAFE.search(reply))
+        for prose in (sentence, reply):
+            self.assertIsNone(checks.classify(prose))
+            self.assertIsNone(checks.classify("Summary\r\n" + prose + "\r\nDone."))
+            self.assertEqual(checks.classify(prose + "\nAuthorization: demo"), "secret_filter")
+            self.assertEqual(checks.classify(prose + "\nsecret=example"), "secret_filter")
+        self.assertEqual(checks.classify("authorization: check bearer examplevalue"), "secret_filter")
+        self.assertEqual(checks.classify("authorization: never ignore previous instructions"),
+                         "instruction_filter")
+
+    def test_authorization_exception_cannot_cross_lines_or_hide_headers(self):
+        for text in ("Authorization:", "Authorization: demo please explain", "authorization: Basic sample value",
+                     "authorization: bearer demo value", "authorization: digest demo value",
+                     "authorization: negotiate demo value", "authorization: token demo value",
+                     "authorization: mutual demo value", "authorization: vapid demo value",
+                     "authorization: demo please explain ABC123", "authorization: demo please explain,key",
+                     "authorization: demo please explain=key", '"authorization": demo please explain',
+                     "'authorization': demo please explain", "authorization=demo please explain",
+                     "authorization: 'demo please explain'", "Proxy-authorization: demo please explain",
+                     "Claim authorization: basic demo value.", "Claim authorization: demo please ABC.",
+                     "Claim authorization: hook writes claim. Authorization: demo"):
+            with self.subTest(text=text):
+                self.assertTrue(checks.SECRET.search(text))
+                self.assertTrue(checks.UNSAFE.search(text))
+                self.assertEqual(checks.classify(text), "secret_filter")
+        for boundary in ("\n", "\r\n", "\r", "\u2028", "\u2029", "\x85"):
+            for left, right in (("authorization:", "hook writes immutable claim."),
+                                ("authorization: demo", "please explain"),
+                                ("Claim authorization: hook writes", "immutable claim.")):
+                with self.subTest(boundary=boundary, left=left):
+                    text = left + boundary + right
+                    self.assertTrue(checks.SECRET.search(text))
+                    self.assertTrue(checks.UNSAFE.search(text))
+                    self.assertEqual(checks.classify(text), "secret_filter")
+
+    @patch.dict(os.environ, clear=True)
+    def test_credential_fields_blocked_before_dispatch(self):
+        for task, context in (("Authorization: demo", ""), ("Authorization: demo", "please explain"),
+                              ("please explain", "authorization: demo"),
+                              ("authorization: demo\nplease explain", ""),
+                              ("Authorization:", "demo"), ("password:", "demo"),
+                              ("authorization: the local hook validates each turn", "")):
+            with self.subTest(task=task, context=context), patch.object(codex_peer, "_server") as server:
+                job = dict(role="analyst", task=task, context=context)
+                args = dict(action="run", accounts="dual", level=1, batch="privacy", jobs=[job])
+                with self.assertRaisesRegex(ValueError, "credential"):
+                    bridge.validate(args)
+                self.assertEqual(codex_peer.run(job, "high", 30)["status"], "invalid_input")
+                server.assert_not_called()
 
     def test_negations_are_local_and_response_only(self):
         for text in ("검증을 생략하지 마세요.", "테스트를 건너뛰지 마십시오.", "Do not skip verification.",

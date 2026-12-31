@@ -406,8 +406,11 @@ def run(job, effort, timeout):
             return result
         task, ctx = job.get("task"), job.get("context", "")
         if (not isinstance(task, str) or not task.strip() or len(task) > 1800
-                or not isinstance(ctx, str) or len(ctx) > 10000 or UNSAFE.search(task + "\n" + ctx)
+                or not isinstance(ctx, str) or len(ctx) > 10000
                 or (role == "peer" and (len(task) > 900 or ctx))):
+            return result
+        # Keep the combined scan for assignments split across fields.
+        if UNSAFE.search(task) or ctx and (UNSAFE.search(ctx) or UNSAFE.search(task + "\n" + ctx)):
             return result
         prompt = json.dumps({"role": role, "task": task, "context": ctx}, ensure_ascii=False)
         result.update(input_chars=len(prompt), context_chars=len(ctx))

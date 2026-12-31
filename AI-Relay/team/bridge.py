@@ -16,11 +16,13 @@ import time
 ROOT = Path(__file__).resolve().parent
 if __package__:
     from . import routing, response_checks, relay_status
+    from .code_truncation import looks_truncated as _looks_truncated
     from .levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
 else:
     # MCP uses python -I. Import the adjacent trusted module, never the project CWD.
     sys.path.insert(0,str(ROOT))
     import routing, response_checks, relay_status
+    from code_truncation import looks_truncated as _looks_truncated
     from levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
 def _installed(candidates):
     return next((p for p in candidates if p.is_file()),candidates[0])
@@ -241,10 +243,13 @@ def validate(args):
             if (not isinstance(task,str) or not task.strip() or not isinstance(ctx,str) or
                 len(task)>1800 or len(ctx)>10000):
                 raise ValueError("task or evidence missing/too long")
-            if SECRET.search(task+"\n"+ctx):
+            # Field boundaries cannot turn a credential into surrounding prose.
+            # Retain the joined scan for a key and value split across fields.
+            excerpt=task+"\n"+ctx
+            if SECRET.search(task) or ctx and (SECRET.search(ctx) or SECRET.search(excerpt)):
                 raise ValueError("possible credential in excerpt")
             if plan["accounts"]=="dual":
-                if PRIVATE_DETAIL.search(task+"\n"+ctx):
+                if PRIVATE_DETAIL.search(excerpt):
                     raise ValueError("remove identifying paths or addresses from dual work")
                 if plan["roles"][job["role"]]["account"]=="B" and (ctx or len(task)>900):
                     raise ValueError("dual reviewer needs a short standalone task without evidence context")
@@ -407,28 +412,6 @@ def usage_total(counts):
             return sum(parts)
     return None
 
-def _looks_truncated(text):
-    """Flag open Markdown fences or a C-family signature starting mid-parameter."""
-    if not isinstance(text,str):
-        return False
-    fence=None
-    first=False
-    for line in text.splitlines():
-        marker=re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$",line)
-        if fence is None:
-            if marker and not (marker[1][0]=="`" and "`" in marker[2]):
-                fence=marker[1]
-                first=True
-        elif marker and marker[1].startswith(fence) and not marker[2].strip():
-            fence=None
-        elif first:
-            # Indentation is valid. A dangling ')' without '(' after a comma
-            # is stronger evidence of a missing prefix than whitespace alone.
-            if re.match(r"^[ \t]+[A-Za-z_][^(){};,]*,[^(){};]+\)\s*\{",line):
-                return True
-            first=False
-    return fence is not None
-
 def worker(job,level=DEFAULT_LEVEL,accounts="dual",plan=None):
     role=job["role"]
     plan=plan or team_plan(level,accounts)
@@ -511,29 +494,37 @@ def astra_worker(job,plan):
     try:
         data=astra_adapter().run(job,effort,PROFILES[plan["level"]][4])
         state=data.get("status")
-        if state not in ("ok","quarantined"):
+        if state not in ("ok","quarantined","usage_unconfirmed"):
             if isinstance(state,str) and re.fullmatch(r"[a-z_]{2,48}",state):
                 result["status"]=state
             return result
         counts=data.get("tokens")
         text=data.get("answer")
-        if (not isinstance(counts,dict) or counts.get("model")!=routing.MODEL
-                or data.get("requested_model")!=routing.MODEL or data.get("requested_effort")!=effort):
+        if (data.get("requested_model")!=routing.MODEL or data.get("requested_effort")!=effort
+                or counts is not None and (not isinstance(counts,dict) or counts.get("model")!=routing.MODEL)):
             result["status"]="model_unconfirmed"
-        elif not usage_total(counts):
-            result["status"]="usage_unconfirmed"
-        else:
+            return result
+        # A verified turn can finish before or without accounting metadata.
+        # Missing counts never promote the response, erase a quarantine or
+        # excuse the second check of the actual text at this boundary.
+        if usage_total(counts):
             result["tokens"]={k:counts[k] for k in ("model","input","output","cache_read","cache_write")}
-            if state=="quarantined":
-                reason=data.get("quarantine_reason")
-                category=(reason if isinstance(reason,str) and reason in response_checks.QUARANTINE_REASONS
-                          else "adapter_filter")
+        if state=="quarantined":
+            reason=data.get("quarantine_reason")
+            category=(reason if isinstance(reason,str) and reason in response_checks.QUARANTINE_REASONS
+                      else "adapter_filter")
+        else:
+            category=response_checks.classify(text)
+        if category:
+            result.update(status="quarantined",quarantine_reason=category)
+        else:
+            result["answer"]=text
+            if _looks_truncated(text):
+                result.update(status="truncation_suspected",output_notice="truncated_suspected")
+            elif state=="usage_unconfirmed" or result["tokens"] is None:
+                result["status"]="usage_unconfirmed"
             else:
-                category=response_checks.classify(text)
-            if category:
-                result.update(status="quarantined",quarantine_reason=category)
-            else:
-                result.update(status="ok",answer=text)
+                result["status"]="ok"
     except (OSError,ValueError,TypeError,AttributeError,KeyError,subprocess.SubprocessError):
         pass
     return result
@@ -682,6 +673,10 @@ def _mcp_result(data):
     if app and data.get("observed_lead") and "workers" in data:
         # Emit a local receipt, never feed the answer back into a summarizer.
         data=dict(data,relay_team=relay_status.participants(data))
+        # Remove planned defaults from the wire copy on every app path,
+        # including partial and verbose responses. Keep the ledger intact.
+        data.pop("lead",None)
+        data.pop("opus",None)
     if data.get("status")!="ok" or not compact:
         return data
 
@@ -699,10 +694,6 @@ def _mcp_result(data):
         return row
 
     result={k:v for k,v in data.items() if k not in ("started","roles")}
-    if app and "relay_team" in data:
-        # The plan's lead defaults to Neon even in a Carbon chat.
-        result.pop("lead",None)
-        result.pop("opus",None)
     if isinstance(data.get("workers"),list):
         result["workers"]=[compact_worker(worker) for worker in data["workers"]]
     if isinstance(data.get("peer"),dict):

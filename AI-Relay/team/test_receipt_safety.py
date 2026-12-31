@@ -132,6 +132,21 @@ class ReceiptSafety(unittest.TestCase):
             self.assertIn("17,000",summary)
             self.assertNotIn("partial_evidence",summary)
 
+    def test_astra_truncated_answer_is_demoted_like_claude(self):
+        cut="```python\ndef broken():\n    return 1\n"
+        self.adapter.side_effect=None
+        self.adapter.return_value.run.return_value=dict(
+            status="ok",requested_model=bridge.routing.MODEL,requested_effort="high",
+            answer=cut,tokens=dict(model=bridge.routing.MODEL,input=10,output=20,cache_read=0,cache_write=0))
+        plan=bridge.team_plan(3)
+        plan["primary"]="astra"
+        plan["astra"]=dict(mode="primary",target="high",effort="high",limited=False)
+        result=bridge.astra_worker(dict(role="analyst",task="derive bound"),plan)
+        self.assertEqual(result["status"],"truncation_suspected")
+        self.assertEqual(result["output_notice"],"truncated_suspected")
+        self.assertEqual(result["answer"],cut)
+        self.assertEqual(result["tokens"]["output"],20)
+
 
 if __name__=="__main__":
     unittest.main()

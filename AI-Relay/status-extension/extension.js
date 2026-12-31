@@ -54,26 +54,23 @@ async function readRecord(file, min, max, io) {
   }
 }
 
-async function readDigit(file, io = fs.promises) {
-  const row = await readRecord(file, 1, 1, io);
-  return row && /^[0-5]$/.test(row.text) ? { digit: Number(row.text), mtime: row.mtime } : null;
-}
-
 const modelPattern = /^([1-5]) (neon|carbon|helium|hydrogen|unknown) (low|medium|high|xhigh|max|unknown) (match|low|high|unknown)$/;
 const modelNames = { neon: 'Neon', carbon: 'Carbon', helium: 'Helium', hydrogen: 'Hydrogen', unknown: '' };
 const strengths = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra', max: 'Max', unknown: '강도 미확인' };
 
 async function readIndicator(file, io = fs.promises) {
-  const level = await readDigit(file, io);
-  if (!level?.digit) return level;
-  // The hook commits .level last. An unpaired .model must never select a level or folder.
-  const record = await readRecord(file.replace(/\.level$/, '.model'), 14, 26, io);
-  if (!record || record.mtime > level.mtime || level.mtime - record.mtime > 2000) return level;
-  const parsed = modelPattern.exec(record.text);
-  if (!parsed || Number(parsed[1]) !== level.digit) return level;
-  const [, , family, power, verdict] = parsed;
-  if (power === 'unknown' && verdict !== 'unknown') return level;
-  return { ...level, model: { family, power, verdict } };
+  // Read a single generation, never join data from separate file replacements.
+  // Old hooks wrote only a digit here. Their .model sidecars may be stale.
+  const row = await readRecord(file, 1, 26, io);
+  if (!row) return null;
+  const { text, mtime } = row;
+  if (/^[0-5]$/.test(text)) return { digit: Number(text), mtime };
+  const parsed = modelPattern.exec(text);
+  if (!parsed) return null;
+  const [, digit, family, power, verdict] = parsed;
+  if (power === 'unknown' && verdict !== 'unknown') return null;
+  if (family === 'unknown' && power !== 'unknown') return null;
+  return { digit: Number(digit), mtime, model: { family, power, verdict } };
 }
 
 function modelDisplay({ digit, model }) {
@@ -144,7 +141,7 @@ function attach(vs, context, root = indicatorRoot(), read = readIndicator, watch
         const parent = dir !== root;
         const current = watch(dir, { persistent: false }, (event, name) => {
           if (disposed || watcher !== current) return;
-          if (name && (parent ? name !== path.basename(root) : !targets.has(name.replace(/\.model$/, '.level')))) return;
+          if (name && (parent ? name !== path.basename(root) : !targets.has(name))) return;
           clearTimeout(timer);
           timer = setTimeout(() => {
             if (parent || !name) listen();
@@ -202,4 +199,4 @@ function attach(vs, context, root = indicatorRoot(), read = readIndicator, watch
 }
 
 exports.activate = context => attach(require('vscode'), context);
-exports._test = { filename, readDigit, readIndicator, attach };
+exports._test = { filename, readIndicator, attach };
