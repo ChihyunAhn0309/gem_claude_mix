@@ -49,6 +49,12 @@ def auto_level(task: str) -> int:
         return 1
     return 2
 
+def lead_effort(level,lead):
+    """The model picker comparison and CLI must use the same family-specific target."""
+    effort=PROFILES[level][1]
+    return "high" if lead=="carbon" and effort=="xhigh" else effort
+
+
 def team_plan(level: int, accounts: str="dual", *, lead=DEFAULT_LEAD, opus=DEFAULT_OPUS,
               claude_effort=None, panel=False) -> dict:
     if type(level) is not int or level not in PROFILES:
@@ -62,8 +68,7 @@ def team_plan(level: int, accounts: str="dual", *, lead=DEFAULT_LEAD, opus=DEFAU
     if type(panel) is not bool or (panel and (accounts!="dual" or level not in (4,5))):
         raise ValueError("a second Gemini requires dual L4 or L5")
     label,effort,limit,cap,seconds,power=PROFILES[level]
-    if lead=="carbon" and effort=="xhigh":
-        effort="high"
+    effort=lead_effort(level,lead)
     if claude_effort is not None:
         power=claude_effort
         cap,seconds=next(r[3:5] for r in PROFILES.values() if r[5]==power)

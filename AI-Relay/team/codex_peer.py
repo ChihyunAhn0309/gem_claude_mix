@@ -102,6 +102,31 @@ def _fail(error):
     raise _Stop("cli_or_format_error")
 
 
+def _check_metadata(fields, effort):
+    """Check explicit overrides only. Thread startup separately requires positive confirmation."""
+    if (fields.get("model") not in (None, MODEL)
+            or any(fields.get(key) not in (None, "openai") for key in ("modelProvider", "provider"))):
+        raise _Stop("model_unconfirmed")
+    if any(fields.get(key) not in (None, effort) for key in ("effort", "reasoningEffort")):
+        raise _Stop("effort_unconfirmed")
+    if (fields.get("approvalPolicy", "never") != "never" or fields.get("serviceTier") not in (None, "default")
+            or fields.get("ephemeral", True) is not True or fields.get("isolatedDynamicTools", True) is not True
+            or fields.get("allowProviderModelFallback", False) is not False or fields.get("dynamicTools")
+            or fields.get("networkAccess", False) is not False or fields.get("environments")
+            or fields.get("instructionSources")):
+        raise _Stop("isolation_unconfirmed")
+    for key in ("sandbox", "sandboxPolicy", "sandboxMode"):
+        if key not in fields:
+            continue
+        policy = fields[key]
+        if isinstance(policy, dict):
+            if policy.get("networkAccess", False) is not False:
+                raise _Stop("isolation_unconfirmed")
+            policy = policy.get("type")
+        if policy not in ("readOnly", "read-only"):
+            raise _Stop("isolation_unconfirmed")
+
+
 class _Server:
     def __init__(self, process):
         self.proc = process
@@ -135,8 +160,9 @@ class _Server:
         while not notify:
             reply = self.receive()
             if reply.get("method"):
-                if method == "turn/start":
-                    # RPC notifications can precede the turn/start response.
+                if method == "turn/start" or (method == "thread/start" and
+                        reply["method"] in ("thread/started", "thread/settings/updated")):
+                    # Notifications may precede the corresponding RPC response.
                     if len(self.pending) >= 256:
                         raise _Stop("unexpected_event")
                     self.pending.append(reply)
@@ -187,7 +213,22 @@ class _Server:
                 raise _Stop("model_unconfirmed")
             if source.get("reasoningEffort") != effort:
                 raise _Stop("effort_unconfirmed")
+            _check_metadata(source, effort)
+        # Do not send the assignment if an early notification contradicts startup.
+        for ev in self.pending:
+            self._check_thread_event(ev, thread["id"], effort)
+        self.pending.clear()
         return thread["id"]
+
+    @staticmethod
+    def _check_thread_event(ev, thread, effort):
+        params = ev["params"]
+        fields = params["threadSettings" if ev["method"] == "thread/settings/updated" else "thread"]
+        if (params.get("threadId", thread) != thread or
+                ev["method"] == "thread/started" and fields.get("id", thread) != thread):
+            raise _Stop("session_mismatch")
+        _check_metadata(params, effort)
+        _check_metadata(fields, effort)
 
     def solve(self, thread, effort, prompt):
         reply = self.call("turn/start", {"threadId": thread, "model": MODEL, "effort": effort,
@@ -195,6 +236,8 @@ class _Server:
         turn = reply["turn"]["id"]
         if not turn:
             raise _Stop("session_mismatch")
+        _check_metadata(reply, effort)
+        _check_metadata(reply["turn"], effort)
         answer = tokens = None
         while True:
             ev = self.pending.pop(0) if self.pending else self.receive()
@@ -206,25 +249,34 @@ class _Server:
             if event.startswith(("item/commandExecution/", "item/mcpToolCall/", "item/fileChange/",
                                  "item/autoApprovalReview/", "turn/diff/")):
                 raise _Stop("unexpected_tool")
-            if event == "thread/settings/updated":
-                settings = p["threadSettings"]
-                if settings.get("model", MODEL) != MODEL or settings.get("modelProvider", "openai") != "openai":
-                    raise _Stop("model_unconfirmed")
-                if settings.get("effort", effort) != effort:
-                    raise _Stop("effort_unconfirmed")
+            if event in ("thread/started", "thread/settings/updated"):
+                self._check_thread_event(ev, thread, effort)
+            if event in ("turn/started", "turn/completed"):
+                _check_metadata(p, effort)
+                _check_metadata(p["turn"], effort)
             if event in ("item/started", "item/completed"):
                 if p.get("threadId") != thread or p.get("turnId") != turn:
                     raise _Stop("session_mismatch")
                 kind = p["item"]["type"]
                 if kind not in ("userMessage", "reasoning", "agentMessage"):
                     raise _Stop("unexpected_tool")
+                _check_metadata(p, effort)
+                _check_metadata(p["item"], effort)
                 if kind == "agentMessage" and event == "item/completed":
+                    phase = p["item"].get("phase")
+                    if phase == "commentary":
+                        continue
+                    if phase not in (None, "final_answer", "finalAnswer"):
+                        raise _Stop("unexpected_event")
                     if answer is not None:
                         raise _Stop("unexpected_event")
                     answer = p["item"].get("text")
             if event == "thread/tokenUsage/updated":
                 if p.get("threadId") != thread or p.get("turnId") != turn:
                     raise _Stop("session_mismatch")
+                _check_metadata(p, effort)
+                _check_metadata(p["tokenUsage"], effort)
+                _check_metadata(p["tokenUsage"]["total"], effort)
                 tokens = _tokens(p["tokenUsage"]["total"])
             if event == "turn/completed":
                 if p.get("threadId") != thread or p["turn"].get("id") != turn:

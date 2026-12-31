@@ -13,7 +13,7 @@ import uuid
 from functools import partial
 
 if __package__:
-    from . import bridge, guard_files, focused, local_ops, usage_log, routing, session_hook, research_state
+    from . import bridge, guard_files, focused, local_ops, usage_log, routing, session_hook, research_state, relay_status
     from .levels import PROFILES, auto_level, team_plan, DEFAULT_LEVEL, DEFAULT_LEAD, DEFAULT_OPUS, CLAUDE_EFFORTS, PREVIOUS
     from .gemini_peer import read_turn
 else:
@@ -26,6 +26,7 @@ else:
     import routing
     import session_hook
     import research_state
+    import relay_status
     from levels import PROFILES, auto_level, team_plan, DEFAULT_LEVEL, DEFAULT_LEAD, DEFAULT_OPUS, CLAUDE_EFFORTS, PREVIOUS
     from gemini_peer import read_turn
 
@@ -252,7 +253,7 @@ def run_gemini(task, plan, folder, batch, settings, protected=(), *, thread=None
     stderr = proc.stderr.decode("utf-8", "replace")
     try:
         result, seen = read_turn(proc.stdout,plan["gemini_model"],allow_tools=True)
-        if plan.get("study_arm") and observation is not None:
+        if observation is not None:
             observation["gemini_model"]=seen
         print(f"Gemini 세션 모델 확인  {seen}")
     except ValueError as exc:
@@ -380,7 +381,7 @@ def report_workers(batch, level, accounts="dual",plan=None, *, observation=None)
         return False
     if "skipped_astra" in record:
         reason=record["skipped_astra"]
-        if primary!="opus" or astra or reason not in ("effort_unavailable","codex_not_ready","plus_exhausted","quota_unknown"):
+        if primary!="opus" or astra or not isinstance(reason,str) or reason not in bridge.SKIP_REASONS:
             print("선택 검산 기록이 일치하지 않습니다.")
             return False
         print(f"선택 Astra 검산 생략 · {reason} · 기본 작업자만 확인합니다.")
@@ -445,9 +446,13 @@ def report_workers(batch, level, accounts="dual",plan=None, *, observation=None)
                 reason=worker.get("quarantine_reason")
                 if isinstance(reason,str) and reason in bridge.response_checks.QUARANTINE_REASONS | {"adapter_filter","safety_filter"}:
                     print(f"    응답 격리 · 원문 미저장 · {reason}")
-            if worker.get("output_notice")=="reported_above_request_limit":
+            if worker.get("output_notice") in bridge.SUSPECTED_TRUNCATION or worker.get("status")=="truncation_suspected":
+                ok=False
+                print("    코드 일부가 잘렸을 가능성이 있어 완료 판정을 보류합니다.")
+            elif worker.get("output_notice")=="reported_above_request_limit":
                 print("    보고된 출력량이 요청 상한을 넘었습니다. 정상 종료한 답변을 유지했습니다.")
             elif worker.get("output_notice")=="truncated":
+                ok=False
                 print("    출력 한도에서 중단되어 답변을 전달하지 않았습니다.")
             ok = (ok and account == expected["account"] and worker.get("status") == "ok"
                   and worker.get("requested_model") == expected["model"]
@@ -472,6 +477,8 @@ def report_workers(batch, level, accounts="dual",plan=None, *, observation=None)
                   and tokens.get("model")==plan["peer"] and type(tokens.get("total")) is int and tokens["total"]>0)
         ok=ok and observed
         print(f"추가 검산 모델  {plan['peer']}  ·  관측 토큰 {tokens['total']:,}" if observed else "추가 검산 응답 미확인")
+    if observation is not None and not plan.get("study_arm"):
+        observation["relay_team"]=relay_status.participants(record) if ok else "분업 미확인"
     if ok:
         if primary and observation is not None:
             observation["primary"] = primary
@@ -572,6 +579,9 @@ def launch(task, plan, folder, protected=(), *, thread=None, theory=False, study
         else:
             from continuity import RECOVERY_NOTICE
         print(RECOVERY_NOTICE)
+    if not study and success:
+        title=relay_status.heading(plan["level"],observation.get("gemini_model"))
+        print(title+" · "+observation.get("relay_team","참여 미확인"))
     if not intact:
         return 4
     if not success:

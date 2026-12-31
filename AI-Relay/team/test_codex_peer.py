@@ -203,6 +203,72 @@ class TestPeer(unittest.TestCase):
         rows.insert(4, event("item/fileChange/outputDelta"))
         self.assertEqual(self.execute(rows)["status"], "unexpected_tool")
 
+    def test_explicit_turn_metadata_conflicts_discard_answer_and_counters(self):
+        for path in ((4, "result"), (4, "result", "turn"), (-3, "params", "item"),
+                     (-2, "params", "tokenUsage", "total"), (-1, "params"), (-1, "params", "turn")):
+            for key, value, status in (("model", "unexpected-model", "model_unconfirmed"),
+                                       ("modelProvider", "third_party", "model_unconfirmed"),
+                                       ("provider", "third_party", "model_unconfirmed"),
+                                       ("effort", "medium", "effort_unconfirmed"),
+                                       ("reasoningEffort", "medium", "effort_unconfirmed")):
+                with self.subTest(path=path, key=key):
+                    rows = transcript()
+                    obj = rows
+                    for k in path:
+                        obj = obj[k]
+                    obj[key] = value
+                    result = self.execute(rows)
+                    self.assertEqual(result["status"], status)
+                    self.assertIsNone(result["tokens"])
+                    self.assertNotIn("answer", result)
+                    self.assertEqual(self.writer.getvalue().count(b'"turn/start"'), 1)
+
+    def test_settings_changes_before_and_during_turn(self):
+        for settings, status in ((dict(reasoningEffort="low", effort="high"), "effort_unconfirmed"),
+                                 (dict(modelProvider="third_party"), "model_unconfirmed"),
+                                 (dict(approvalPolicy="on-request"), "isolation_unconfirmed"),
+                                 (dict(networkAccess=True), "isolation_unconfirmed"),
+                                 (dict(sandboxMode="workspace-write"), "isolation_unconfirmed"),
+                                 (dict(sandboxPolicy={"type":"workspaceWrite"}), "isolation_unconfirmed"),
+                                 (dict(sandbox={"type":"readOnly","networkAccess":True}), "isolation_unconfirmed"),
+                                 (dict(isolatedDynamicTools=False), "isolation_unconfirmed"),
+                                 (dict(dynamicTools=[{"name":"example"}]), "isolation_unconfirmed")):
+            for index in (3, 4, -1):
+                with self.subTest(settings=settings, index=index):
+                    rows = transcript()
+                    rows.insert(index, event("thread/settings/updated", threadSettings=settings))
+                    result = self.execute(rows)
+                    self.assertEqual(result["status"], status)
+                    self.assertEqual(self.writer.getvalue().count(b'"turn/start"'), int(index != 3))
+                    self.assertIsNone(result["tokens"])
+                    self.assertNotIn("answer", result)
+        rows = transcript()
+        rows[3]["result"]["sandbox"]["networkAccess"] = True
+        self.assertEqual(self.execute(rows)["status"], "isolation_unconfirmed")
+        self.assertNotIn(b"turn/start", self.writer.getvalue())
+
+    def test_optional_later_metadata_and_message_phase(self):
+        rows = transcript()
+        rows.insert(3, event("thread/started", thread={"id":"a", "ephemeral":True}))
+        rows.insert(-1, event("thread/settings/updated", threadSettings={
+            "approvalPolicy":"never", "sandboxPolicy":{"type":"readOnly","networkAccess":False},
+            "model":peer.MODEL, "effort":"high", "reasoningEffort":"high"}))
+        rows[-1]["params"]["turn"].update(model=None, reasoningEffort=None)
+        self.assertEqual(self.execute(rows)["status"], "ok")
+        rows = transcript()
+        rows[-3]["params"]["item"].update(phase="commentary", text="progress only")
+        result = self.execute(rows)
+        self.assertEqual(result["status"], "incomplete_or_refused")
+        self.assertNotIn("answer", result)
+        self.assertIsNone(result["tokens"])
+        rows.insert(-2, event("item/completed", item={"type":"agentMessage", "phase":"final_answer",
+                                                      "text":"completed calculation"}))
+        result = self.execute(rows)
+        self.assertEqual((result["status"], result["answer"]), ("ok", "completed calculation"))
+        self.assertNotIn("progress only", str(result))
+        rows.insert(-2, event("item/completed", item={"type":"agentMessage", "text":"another answer"}))
+        self.assertEqual(self.execute(rows)["status"], "unexpected_event")
+
     def test_cached_counts_are_disjoint(self):
         usage = dict(inputTokens=80, cachedInputTokens=45, cacheWriteInputTokens=5,
                      outputTokens=13, reasoningOutputTokens=11, totalTokens=93)

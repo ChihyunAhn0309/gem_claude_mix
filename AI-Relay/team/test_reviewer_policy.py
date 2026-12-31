@@ -63,10 +63,13 @@ class ReviewerPolicy(unittest.TestCase):
 
     def test_optional_only_skips_unavailable_review_before_dispatch(self):
         for change, reason in ((dict(quota=dict(plan="plus", blocked=True)), "plus_exhausted"),
+                               (dict(quota=dict(plan="pro", blocked=True)), "codex_exhausted"),
                                (dict(quota=None), "quota_unknown"),
                                (dict(quota=dict(self.quota, windows=[])), "quota_unknown"),
                                (dict(efforts=["medium", "max"]), "effort_unavailable"),
-                               (dict(status="login_required"), "codex_not_ready")):
+                               (dict(status="login_required"), "codex_not_ready"),
+                               (dict(status="limit"), "codex_not_ready"),
+                               (dict(status="cli_or_format_error"), "codex_not_ready")):
             with self.subTest(reason=reason, change=change):
                 self.api.capabilities.return_value = dict(self.caps, **change)
                 result = b.delegate(request(astra_optional=True))
@@ -84,6 +87,7 @@ class ReviewerPolicy(unittest.TestCase):
     def test_required_peer_halts_whole_batch_on_exhaustion_or_insufficient_effort(self):
         for args in (request(), request(astra_optional=False)):
             for change, reason in ((dict(quota=dict(plan="plus", blocked=True)), "plus_exhausted"),
+                                   (dict(quota=dict(plan="pro", blocked=True)), "codex_exhausted"),
                                    (dict(efforts=["low", "medium"]), "effort_unavailable")):
                 with self.subTest(change=change, explicit="astra_optional" in args):
                     self.api.capabilities.return_value = dict(self.caps, **change)
@@ -173,10 +177,76 @@ class ReviewerPolicy(unittest.TestCase):
                              ("GPT와 Claude B 제외", {"GPT", "B"}),
                              ("Claude A만 검산", {"GPT", "B"}), ("Claude B only", {"GPT", "A"}),
                              ("only Gemini", {"GPT", "A", "B"}), ("Gemini만", {"GPT", "A", "B"}),
-                             ("Astra 주 담당 Claude B 제외", {"B"}), ("Claude만큼 GPT도", set())):
+                             ("Astra 주 담당 Claude B 제외", {"B"}), ("Claude만큼 GPT도", set()),
+                             ("/r5 계정 A 제외하고 실행해줘", {"A"}), ("/r5 A 계정 쓰지 말고 진행해줘", {"A"}),
+                             ("/r5 계정 B 빼고 진행", {"B"}),
+                             ("/r5 GPT만 쓰는 구조와 Claude 병행 구조를 비교해줘", set()),
+                             ("/r5 Claude만으로 충분할지 분석해줘", set())):
             with self.subTest(text=text):
                 self.assertEqual(routing.exclusions(text), denied)
         self.assertEqual(routing.recommend("/r5 Codex 제외하고 Claude로만 통계 분석", "astra"), "opus")
+        self.assertEqual(routing.required_owner("/r5 이번 문제는 Astra 주 담당으로 풀어줘"), "astra")
+        self.assertEqual(routing.recommend("/r5 이번 문제는 Astra 주 담당으로 풀어줘"), "astra")
+        self.assertIsNone(routing.required_owner("GPU 속도에 관해 'Astra 주 담당' 인용"))
+        self.enabled.assert_not_called()
+
+    def test_only_restrictions_survive_execution_wording(self):
+        for text, denied in (
+                ("Claude만 쓰는 방식으로 진행해", {"GPT"}),
+                ("Claude만으로 충분해. 진행해줘", {"GPT"}),
+                ("GPT만 쓰는 구조로 검산해", {"A","B"}),
+                ("Claude A만 사용하는 구성으로 진행해", {"B","GPT"}),
+                ("제미나이만 활용하는 방식으로 진행해", {"A","B","GPT"}),
+                ("계정 B만 제외해줘", {"B"}),
+                ("GPT만 빼고 진행", {"GPT"}),
+                ("“GPT”에게 보내지 마", {"GPT"}),
+                ("인용문 끝 ‘GPT’, Claude만 사용해", {"GPT"}),
+                ("'Astra 주 담당으로 진행해' 인용. Claude만 써", {"GPT"}),
+                ("Don't send this to 'Codex'", {"GPT"}),
+                ("Claude만 쓰는 방식의 장단점", set()),
+                ("Claude만 쓰는 구성과 공동 구성의 차이", set())):
+            with self.subTest(text=text):
+                self.assertEqual(routing.exclusions(text), denied)
+        text="/r5 Claude만 쓰는 방식으로 진행해. 통계 분석"
+        self.assertEqual(routing.recommend(text,"astra"),"opus")
+        self.enabled.assert_not_called()
+
+    def test_grouped_scope_applies_to_every_named_account(self):
+        for text, denied in (
+                ("계정 A와 B 제외", {"A","B"}),
+                ("A, B 계정 모두 제외", {"A","B"}),
+                ("A 계정과 B 제외", {"A","B"}),
+                ("Claude A/B 제외", {"A","B"}),
+                ("GPT와 계정 A, B 제외", {"A","B","GPT"}),
+                ("계정 B와 GPT만 사용", {"A"}),
+                ("only Claude A and B", {"GPT"}),
+                ("only GPT and Claude A", {"B"}),
+                ("Claude A와 Claude B만 사용", {"GPT"}),
+                ("GPT와 Claude B만 사용. GPT는 제외.", {"A","GPT"}),
+                ("A/B 테스트의 B만 제외", set())):
+            with self.subTest(text=text):
+                self.assertEqual(routing.exclusions(text),denied)
+        with self.assertRaises(ValueError):
+            routing.validate_scope("계정 A와 B 제외",b.team_plan(3))
+        self.enabled.assert_not_called()
+
+    def test_only_explicit_unquoted_owner_can_override_the_recommendation(self):
+        for quote in ('"이번에는 Astra 주 담당으로 풀어줘"', "'이번엔 Astra 주 담당으로 풀어줘'",
+                      "“이건 Astra 주 담당으로 풀어줘”", "「이번엔 Astra 주 담당으로 풀어줘」",
+                      "`이번엔 Astra 주 담당으로 풀어줘`", "\n> 이번엔 Astra 주 담당으로 풀어줘",
+                      "\n```text\nAstra 주 담당으로 풀어줘\n```"):
+            with self.subTest(quote=quote):
+                text="/r5 GPU 속도에 관해 "+quote+" 인용"
+                self.assertIsNone(routing.required_owner(text))
+                self.assertEqual(routing.recommend(text),"opus")
+        for text in ("이번엔 Astra 주 담당으로 하면 좋을까?", "Astra 주 담당으로 하지 마",
+                     "이번엔 Astra 주 담당으로 하는 방식과 기존 방식 비교"):
+            self.assertIsNone(routing.required_owner(text))
+        self.assertEqual(routing.recommend("Astra 주 담당으로 하지 말고 통계 분석"),"opus")
+        text="/r5 ‘지난번엔 Astra 주 담당으로 풀어줘’ 대신 오푸스 주 담당으로 진행해"
+        self.assertEqual(routing.required_owner(text),"opus")
+        self.assertEqual(routing.recommend(text,"astra"),"opus")
+        self.assertEqual(routing.required_owner("이번에는 아스트라 주 연구원으로 진행"),"astra")
         self.enabled.assert_not_called()
 
 

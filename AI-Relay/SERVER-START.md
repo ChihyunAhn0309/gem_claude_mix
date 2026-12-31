@@ -52,7 +52,7 @@ Windows 탐색기에서 `RUN-RESEARCH.cmd`를 더블클릭한다. 편집기에�
 
 정답은 30 ÷ 5 = 6건/초, 실패율 10 ÷ 40 = 25%다. 실제 논문이나 코드, 웹 검색, 실험 실행이 필요하면 메뉴 1을 사용한다.
 
-앱의 Gemini 채팅에서는 먼저 모델 선택기에서 Gemini 모델을 직접 고른다. 이어서 `/r3`처럼 원하는 단축 명령을 입력하고 그 뒤에 요청을 붙인다. 단축 명령은 Claude의 작업 강도를 지정하며 Gemini 모델을 자동으로 바꾸지 않는다. 명령이 있는 메시지부터 그 채팅의 다음 일반 요청에도 단계가 유지된다. `/roff`로 해제한다. 일반 답변의 첫 줄에 선택 단계를 알리도록 지시한다. 앱에서는 실행기 전용 사용량 기록과 재개 제어가 자동 적용되지 않는다.
+앱의 Gemini 채팅에서는 먼저 모델 선택기에서 Gemini 모델을 직접 고른다. 이어서 `/r3`처럼 원하는 단축 명령을 입력하고 그 뒤에 요청을 붙인다. 단축 명령은 Claude의 작업 강도를 지정하며 Gemini 모델을 자동으로 바꾸지 않는다. 명령이 있는 메시지부터 그 채팅의 다음 일반 요청에도 단계가 유지된다. `/roff`로 해제한다. Gemini가 보낸 강도가 단계와 맞지 않으면 작업자 호출 전에 부족 또는 과다를 알리도록 한다. 강도를 바꿀 때는 채팅의 모델 선택기를 쓴다. 일반 답변 첫 줄에서 단계와 참여자를 확인한다. 앱에서는 실행기 전용 사용량 기록과 재개 제어가 자동 적용되지 않는다.
 
 | 단계 | 앱에서 직접 선택 | 단축 명령 | Claude 작업 강도 |
 |---|---|---|---|
@@ -129,7 +129,7 @@ python3 -I -B team/launch.py --menu
 ### 등록 결과와 검증
 
 - `--apply`는 사용자 `~/.gemini/config/hooks.json`에 로컬 훅 `ai-relay-chat-level`도 등록한다. 훅은 입력을 로컬에서 처리한다. 단계와 담당, 위임 배치와 턴 표식, 대화·폴더·입력·인자의 해시를 로컬에 둔다. 등록을 마치면 앱을 다시 열고 `/r3`로 시작한다. 실행기의 `--no-codex`와 `--research-id` 사용법은 [연구 운영과 검증](REVIEW.md)을 참고한다. 기존 훅과 충돌하면 중단한다. Antigravity의 전역 훅과 개인 스킬이 활성화된 환경에서 사용한다.
-- VS Code 및 Antigravity IDE의 추가 표시는 `status-extension/ai-relay-indicator-1.0.0.vsix`로 설치한다. 신뢰하는 로컬 작업 폴더의 최근 Relay 단계가 표시된다. 다른 채팅에 저장된 단계는 바뀌지 않는다. 자세한 사용법은 `status-extension/README.md`를 본다.
+- VS Code 및 Antigravity IDE의 추가 표시는 `status-extension/ai-relay-indicator-1.1.0.vsix`로 설치한다. 신뢰하는 로컬 작업 폴더의 최근 Relay 단계와 요청 당시의 Gemini 강도가 표시된다. 다른 채팅에 저장된 단계는 바뀌지 않는다. 자세한 사용법은 `status-extension/README.md`를 본다.
 
 - `install_relay.py`는 적용 전 확인이다. `--apply`는 사용자 [개인 스킬](https://antigravity.google/docs/skills/) `/claude-team`, `/r1`~`/r5`, `/roff`와 [로컬 MCP](https://antigravity.google/docs/mcp/) `~/.gemini/config/mcp_config.json`의 `mcpServers.claude-relay`를 등록한다. 새 서버의 Python과 `team/bridge.py` 절대 경로, 대기 1,380초를 쓴다. 변경되지 않은 이전 배포본의 공식 스킬은 갱신한다. 동일한 등록은 재사용하고 충돌하거나 잘못된 설정이면 중지한다. 다른 MCP 항목은 유지한다. 파일 등록 후 이미 열려 있는 Antigravity는 새로 시작한다.
 - A는 Team, B는 개인 Pro로 로그인한다. [Claude의 로그인 프로필](https://code.claude.com/docs/en/authentication)을 `~/.claude`와 `~/.claude-2`로 구분한다. `check`에서 `ready`와 `distinct: true`를 확인한다. `--preview`는 배정 표시까지만 수행한다. 로그인·미리보기만으로 MCP 호출까지 검증되지는 않는다.

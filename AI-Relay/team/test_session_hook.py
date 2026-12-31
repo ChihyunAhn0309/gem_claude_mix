@@ -126,7 +126,7 @@ class SessionHookTests(unittest.TestCase):
         with patch.object(Path, "open", side_effect=AssertionError("unrelated file read")):
             for prompt in ("설명 /r3", "설명\n/r2", '"/r1"', "'/r4'", "> /r5", "\x60/r2\x60",
                            "\x60\x60\x60\n/r4\n\x60\x60\x60", "/r10", "/r0", "/r6", "/r1suffix", "/r3: 작업",
-                           "/roffice", "/claude-team L5 작업", "/effort high", " ", None):
+                           "/roffice", "/effort high", " ", None):
                 with self.subTest(prompt=prompt):
                     self.assertEqual(hook.handle(event(prompt)), {})
                     self.assertEqual(hook.handle(tool(prompt)), {})
@@ -152,7 +152,9 @@ class SessionHookTests(unittest.TestCase):
             for prompt in ("/r4", "/roff", "continue"):
                 self.assertEqual(hook.handle(event(prompt)), {})
                 self.assertEqual(hook.handle(tool(prompt)), {})
-        for prompt in ("/claude-team L5 검산", "   /claude-team", "/effort low"):
+        self.assertIn("[L5 · Max]",self.hint("/claude-team L5 검산"))
+        self.assertEqual(hook.handle(tool("/claude-team L5 검산")), {})
+        for prompt in ("   /claude-team", "/effort low"):
             self.assertEqual(hook.handle(event(prompt)), {})
             self.assertEqual(hook.handle(tool(prompt)), {})
         self.assertIn("/r2", self.hint("계속"))
@@ -179,7 +181,8 @@ class SessionHookTests(unittest.TestCase):
                          {"role": "critic", "task": "반례"}]}
         tag = hook.handle(tool("계속",args))["overwrite"]["turn_tag"]
         self.assertRegex(tag,r"^[0-9a-f]{24}$")
-        changes = {"level": 4, "claude_effort": "xhigh", "turn_tag":tag}
+        # A Neon host must not get a second Neon just because a tool proposed lead=carbon.
+        changes = {"level": 4, "claude_effort": "xhigh", "turn_tag":tag, "lead":"neon"}
         expected = dict(args, **changes)
         self.assertTrue(hook.authorized_turn(expected))
         for name in (EAGER, "mcp_claude_relay_delegate"):

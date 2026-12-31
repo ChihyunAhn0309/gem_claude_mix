@@ -51,7 +51,7 @@ class TurnControls(unittest.TestCase):
         self.assertEqual(h.handle(tool("일반 발화",run(),"run_command")),{})
         self.assertEqual(h.handle(tool("일반 발화",run(),chat=TWO)),{})
         text="/claude-team L2 검산"
-        self.assertEqual(h.handle(event(text)),{})
+        self.assertIn("[L2 · Medium]",str(h.handle(event(text))))
         actual=self.permit(text,run(level=2))
         self.assertEqual(actual["level"],2)
         self.assertNotIn("primary",actual)
@@ -209,6 +209,27 @@ class TurnControls(unittest.TestCase):
                 self.reject(tool(text,run(batch="new")))
         self.assertFalse(h.authorized_turn(args))
         self.permit(text,run(batch="new"))
+
+    def test_validation_rejection_closes_claim_for_identical_next_turn(self):
+        text="/r3 반복 검증 문제"
+        self.login.return_value=False
+        h.handle(event(text))
+        bad_jobs=[dict(role="analyst",task="sum"),dict(role="critic",task="x"*950)]
+        args=self.permit(text,run(batch="badbat",jobs=bad_jobs))
+        with patch.object(bridge,"LEDGER",self.root/"AI-Relay"/"runs"):
+            msg=dict(jsonrpc="2.0",id=1,method="tools/call",
+                     params=dict(name="delegate",arguments=args))
+            res=bridge.handle(msg)["result"]
+            self.assertTrue(res["isError"])
+            payload=json.loads(res["content"][0]["text"])
+            self.assertEqual((payload["status"],payload["worker_calls"]),("invalid_input",0))
+            # Same turn still blocks a retry before a new user turn arrives.
+            self.reject(tool(text,run(batch="retry1")))
+            # Next turn with identical prompt text (no turnId) cleanly unlocks.
+            h.handle(event(text))
+            self.assertFalse(h.authorized_turn(args))
+            next_args=self.permit(text,run(batch="fixed2"))
+            self.assertNotEqual(next_args["turn_tag"],args["turn_tag"])
 
     def test_corrupt_or_missing_claim_and_foreign_tag_fail_closed(self):
         text="/r3 검토"

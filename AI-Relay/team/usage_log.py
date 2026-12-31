@@ -30,7 +30,7 @@ WORKER_COUNTERS = ("input", "output", "cache_read", "cache_write")
 READ_ERRORS = (OSError, KeyError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
 STATUSES = {"ok": "정상", "failed": "실패", "partial": "부분 실패", "started": "종료 미확인",
             "effort_unavailable": "사전 중단", "codex_not_ready": "사전 중단", "plus_exhausted": "사전 중단",
-            "codex_exhausted":"사전 중단", "account_unavailable":"사전 중단"}
+            "codex_exhausted":"사전 중단", "account_unavailable":"사전 중단", "invalid_input":"사전 중단"}
 
 
 FAILURE_CODES=frozenset(("missing_model","model_changed","tool_scope","invalid_stream","tool_failed",
@@ -212,7 +212,8 @@ def _workers(data):
     """Validate before grouping. A model, role or status from disk is never free-form output."""
     workers = data.get("workers")
     if workers == [] and _number(data.get("worker_calls")) == 0 and data.get("status") in (
-            "effort_unavailable", "codex_not_ready", "plus_exhausted", "codex_exhausted", "account_unavailable"):
+            "effort_unavailable", "codex_not_ready", "plus_exhausted", "codex_exhausted", "account_unavailable",
+            "invalid_input"):
         return []
     if workers is None and data.get("status") == "started":
         return []
@@ -243,9 +244,14 @@ def _workers(data):
             model = None
         values = {name: _number(counts.get(name)) for name in WORKER_COUNTERS}
         total = None if None in values.values() else sum(values.values())
+        notice = w.get("output_notice")
+        suspected = notice in bridge.SUSPECTED_TRUNCATION or w.get("status") == "truncation_suspected"
+        stopped = notice == "truncated"
         rows.append(dict(account=account, role=role, effort=effort, model=model or "모델 미확인",
                          limit=_number(w.get("max_output")), chars=_number(w.get("answer_chars")),
-                         ok=w.get("status") == "ok", stopped=w.get("output_notice") == "truncated",
+                         ok=w.get("status") == "ok" and not (stopped or suspected),
+                         stopped=stopped, suspected=suspected,
+                         over=notice in ("reported_above_request_limit","reported_above_request_limit_and_truncated"),
                          total=total, **values))
     return rows
 
@@ -257,6 +263,8 @@ def _assignment(data, workers):
             return "Codex 잔량 소진 · 작업자 호출 없음"
         if data.get("status") == "account_unavailable":
             return "Claude 준비 실패 · 작업자 호출 없음"
+        if data.get("status") == "invalid_input":
+            return "입력 검증 실패 · 작업자 호출 없음"
         if data.get("status") == "plus_exhausted":
             return "ChatGPT Plus 잔량 소진 · 작업자 호출 없음"
         if data.get("status") == "codex_not_ready":
@@ -274,7 +282,10 @@ def _assignment(data, workers):
     label = "검토만" if lead is None else ("주 담당 Astra" if lead is gpt else "주 담당 Claude " + lead["account"])
     if not gpt:
         if "skipped_astra" in data:
-            return label + " · 선택 검산 생략"
+            reason=data["skipped_astra"]
+            if not isinstance(reason,str) or reason not in bridge.SKIP_REASONS:
+                return label + " · 검산 생략 사유 미확인"
+            return label + f" · 선택 검산 생략 ({reason})"
         return label + (" · GPT 기록 누락" if "astra" in data or data.get("primary") == "astra" else "")
     mode = "peer" if gpt["role"] == "peer" else "primary"
     label += (" · GPT 보조 검산 " if mode == "peer" else " · GPT 주 연구 ") + gpt["effort"]
@@ -306,8 +317,12 @@ def _worker_lines(workers):
         else:
             cap = f"{limit:,}" if limit is not None else "미기록"
             stops = sum(w["stopped"] for w in items)
+            suspected = sum(w["suspected"] for w in items)
+            over = sum(w["over"] for w in items)
             lines.append(f"    Claude {account} · {role} · {effort} · 요청 상한 {cap} · {status}"
                          f" · 한도 중단 기록 {stops}건 · {model}")
+            if suspected or over:
+                lines.append(f"      응답 잘림 의심 {suspected}건 · 요청 상한 초과 보고 {over}건")
         parts = _parts(items, (("input", "입력(캐시 제외)"), ("cache_read", "캐시 읽기"),
                                ("cache_write", "캐시 쓰기")))
         lines.append("      전체  " + _stats([w["total"] for w in items]) + " · " + parts)
@@ -366,9 +381,12 @@ def summary(days=7, *, now=None):
         peer = _peer(data) if row["panel"] else None
         if row["panel"]:
             peers.append(peer)
+        outcome = row.get("outcome", "unknown")
+        if outcome == "complete" and any(w["suspected"] or w["stopped"] for w in workers):
+            outcome = "unverified"
         mode = (row["level"], row["gemini_model"], row["resumed"], row.get("theory", False), row["panel"],
                 row["analyst"] or "?", row["critic"] or "?", row.get("accounts", "unknown"),
-                row.get("opus", "unknown"), row.get("outcome", "unknown"), route)
+                row.get("opus", "unknown"), outcome, route)
         groups[mode].append((row["usage"], peer, workers))
         daily[stamp.astimezone().date()].append(lead)
         if now - stamp <= dt.timedelta(hours=5):
@@ -431,8 +449,12 @@ def summary(days=7, *, now=None):
         separate[data.get("source", "unknown")].append((data, workers))
     for source, samples in sorted(separate.items()):
         lines.append(f"\n{SOURCES[source]} · 총괄 미연결 {len(samples)}건 · 원장 시작 시각 기준")
-        routes = Counter((_assignment(data, workers), STATUSES.get(data.get("status"), "상태 미확인"))
-                         for data, workers in samples)
+        routes = Counter()
+        for data, workers in samples:
+            status = STATUSES.get(data.get("status"), "상태 미확인")
+            if data.get("status") == "ok" and any(w["suspected"] or w["stopped"] for w in workers):
+                status = "미검증"
+            routes[_assignment(data, workers), status] += 1
         for (route, status), n in sorted(routes.items()):
             lines.append(f"  {route} · {status} {n}건")
         panel_totals = [_peer(data) for data, _ in samples if data.get("panel") is True]

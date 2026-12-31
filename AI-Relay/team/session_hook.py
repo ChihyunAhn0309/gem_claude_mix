@@ -8,11 +8,11 @@ import stat
 import sys
 
 if __package__:
-    from . import routing
+    from . import routing, relay_status
     from .levels import DEFAULT_LEVEL, PROFILES, team_plan, PREVIOUS
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import routing
+    import routing, relay_status
     from levels import DEFAULT_LEVEL, PROFILES, team_plan, PREVIOUS
 
 
@@ -21,7 +21,7 @@ EXPLICIT_TEAM = re.compile(r"^/claude-team(?=\s|$)(?:\s+L([1-5])(?=\s|$))?(?:\s+
 BAD_STATE = "AI Relay cannot confirm this chat's level. Send /r1 through /r5 again or /roff."
 OFF = ("AI Relay is OFF in this conversation. Cancel older /r defaults. No delegation on "
        "this command or subsequent messages unless the user explicitly requests it again.")
-LABELS = {1:"Low",2:"Medium",3:"High",4:"XHigh",5:"Max"}
+LABELS = relay_status.LABELS
 
 
 def _key(payload):
@@ -109,6 +109,13 @@ def _indicator(payload, folder, level):
             canonical = os.path.normcase(os.path.normpath(os.path.abspath(name)))
             key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             path = _path(folder.parent/"indicators",key,True)
+            # An old indicator reads only the digit. The new one requires a
+            # recent matching pair. Display metadata never authorizes a call.
+            if level:
+                try:
+                    _save(path.with_suffix(".model"),relay_status.indicator(level,payload.get("modelName")))
+                except (OSError,ValueError):
+                    pass
             _save(path,level)
         except (OSError,ValueError):
             pass
@@ -126,7 +133,7 @@ def _turn_path(conversation_id,folder,create=False):
 
 
 _TURN = rb"([a-f0-9]{24}) ([a-f0-9]{64}|-) ([a-f0-9]{64})"
-_CLAIM = rb"([a-f0-9]{64}) ([a-zA-Z0-9_-]{3,64}) (opus|astra|-) ([1-5]) ([a-f0-9]{64}) (manual|chat)"
+_CLAIM = rb"([a-f0-9]{64}) ([a-zA-Z0-9_-]{3,64}) (opus|astra|-) ([1-5]) ([a-f0-9]{64}) (manual|chat)(?: ([a-z0-9-]{1,32}))?"
 
 
 def _record(path, pattern):
@@ -136,7 +143,7 @@ def _record(path, pattern):
         match = re.fullmatch(pattern,stream.read(256))
     if not match:
         raise ValueError("invalid local turn")
-    return tuple(field.decode("ascii") for field in match.groups())
+    return tuple((field or b"unknown").decode("ascii") for field in match.groups())
 
 
 def _reserve(path, fields, pattern):
@@ -172,7 +179,7 @@ def _claim_path(folder,tag,create=False):
     return _path(folder.parent/"chat-claims",tag,create)
 
 
-def _claim_turn(conversation_id,folder,args,level,text,request):
+def _claim_turn(conversation_id,folder,args,level,text,request,model):
     """Pin one effective tool payload, including tasks, scopes and overrides."""
     batch=args.get("batch")
     if not isinstance(batch,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{3,64}",batch):
@@ -184,7 +191,7 @@ def _claim_turn(conversation_id,folder,args,level,text,request):
         return False
     effective=dict(args,turn_tag=tag)
     mode="manual" if EXPLICIT_TEAM.match(text) else "chat"
-    fields=(path.stem,batch,args.get("primary","-"),str(level),_digest(effective),mode)
+    fields=(path.stem,batch,args.get("primary","-"),str(level),_digest(effective),mode,relay_status.normalized(model))
     if fields[2] not in ("opus","astra","-"):
         return False
     if (_reserve(_claim_path(folder,tag,True),fields,_CLAIM)==fields
@@ -205,7 +212,7 @@ def authorized_turn(args,folder=None):
         claim=_record(_claim_path(folder,tag),_CLAIM)
         if not claim:
             return False
-        key,batch,owner,level,digest,mode=claim
+        key,batch,owner,level,digest,mode,_=claim
         if (digest!=_digest(args) or batch!=args.get("batch") or owner!=args.get("primary","-")
                 or int(level)!=args.get("level",DEFAULT_LEVEL)):
             return False
@@ -215,6 +222,19 @@ def authorized_turn(args,folder=None):
         return bool(current and current[0]==tag)
     except (OSError,ValueError,TypeError,RecursionError):
         return False
+
+
+def observed_lead(tag,folder=None):
+    """Model ID reported by the host at dispatch. Never take it from tool arguments."""
+    if not isinstance(tag,str) or not re.fullmatch(r"[a-f0-9]{24}",tag):
+        return "unknown"
+    try:
+        claim=_record(_claim_path(folder or _local_dir(),tag),_CLAIM)
+        if claim:
+            return relay_status.normalized(claim[-1])
+    except (ValueError,OSError):
+        pass
+    return "unknown"
 
 
 def _verified_workers(data,owner,level):
@@ -228,7 +248,8 @@ def _verified_workers(data,owner,level):
         return False
     seen=set()
     for w in jobs:
-        if not isinstance(w,dict) or w.get("status")!="ok" or w.get("tools_allowed") is not False:
+        if (not isinstance(w,dict) or w.get("status")!="ok" or w.get("tools_allowed") is not False
+                or w.get("output_notice") in ("truncated","truncated_suspected","reported_above_request_limit_and_truncated")):
             return False
         role=w.get("role")
         spec=plan["roles"].get(role)
@@ -244,6 +265,9 @@ def _verified_workers(data,owner,level):
         counts=w.get("tokens")
         if (w.get("account")!=account or account in seen or w.get("requested_effort")!=power
                 or w.get("requested_model")!=model or not isinstance(counts,dict) or counts.get("model")!=model):
+            return False
+        counters=[counts.get(k) for k in ("input","output","cache_read","cache_write")]
+        if any(type(n) is not int or n<0 for n in counters) or not sum(counters):
             return False
         seen.add(account)
     return (("GPT" if owner=="astra" else "A") in seen and (level<3 or "B" in seen)
@@ -261,7 +285,7 @@ def _receipt(conversation_id,folder,*,for_owner=False):
     claim=_record(_claim_path(folder,tag),_CLAIM)
     if not claim or claim[0]!=path.stem:
         return None
-    _,batch,owner,level,_,mode=claim
+    _,batch,owner,level,_,mode,_=claim
     if for_owner and mode=="manual":
         return None
     directory=path.parent.parent/"runs"
@@ -400,7 +424,7 @@ def _participants(args,level,owner):
     return {"GPT","B"}
 
 
-def _route(target,level,conversation_id,text,folder,request,manual=None):
+def _route(target,level,conversation_id,text,folder,request,manual=None,*,model=None):
     """Change only routing for this one MCP tool. Nested objects are replaced whole."""
     field,original=target
     encoded=field=="Arguments" and isinstance(original,str)
@@ -428,6 +452,11 @@ def _route(target,level,conversation_id,text,folder,request,manual=None):
     if args.get("panel") and level < 4:
         return _deny("The panel needs /r4 or /r5. No automatic escalation.")
     if args["action"]=="run":
+        if args.get("panel"):
+            family,_=relay_status.identify(model)
+            if family not in ("neon","carbon"):
+                return _deny("Cannot determine the lead model for a distinct Gemini reviewer.")
+            changes["lead"]=family
         mixed=(args.get("accounts")=="dual" and args.get("opus","mixed")=="mixed" and not args.get("panel"))
         wants_routing=not manual or required=="astra" or args.get("primary")=="astra" or "astra_task" in args
         available=mixed and wants_routing and "GPT" not in blocked and routing.enabled()
@@ -447,7 +476,7 @@ def _route(target,level,conversation_id,text,folder,request,manual=None):
         if blocked and blocked.intersection(_participants(args,level,owner)):
             return _deny("The proposed accounts are excluded by this user request.")
         if "batch" in args:
-            tag=_claim_turn(conversation_id,folder,dict(args,**changes),level,text,request)
+            tag=_claim_turn(conversation_id,folder,dict(args,**changes),level,text,request,model)
             if not tag:
                 return _deny("One unchanged batch per user turn. Check the previous result. Do not retry.")
             changes["turn_tag"]=tag
@@ -507,14 +536,20 @@ def handle(payload, folder=None):
             pin=bool(active and (blocked or request!="-" or required))
             _begin_turn(conversation_id,folder,text,request,pin=pin,active=active)
         if manual:
-            return _route(target,level,conversation_id,text,folder,request,manual) if target else {}
+            if target:
+                return _route(target,level,conversation_id,text,folder,request,manual,model=payload.get("modelName"))
+            if manual[1]:
+                chosen=int(manual[1])
+                _indicator(payload,folder,chosen)
+                return _message(relay_status.instruction(chosen,payload.get("modelName")))
+            return {}
         if not level or not choice and text.startswith("/"):
             return {}
         only = bool(match and not text[match.end():].strip())
         if target:
             if only:
                 return _deny("Settings only. No delegation on a level-only message.")
-            return _route(target,level,conversation_id,text,folder,request)
+            return _route(target,level,conversation_id,text,folder,request,model=payload.get("modelName"))
         if choice:
             try:
                 changed = _read(path)!=level
@@ -523,26 +558,25 @@ def handle(payload, folder=None):
             if changed:
                 _save(path,level)
         _indicator(payload,folder,level)
-        badge = f"[L{level} · {LABELS[level]}]"
+        notice=relay_status.instruction(level,payload.get("modelName"),only)
         if only:
-            return _message(f"AI Relay /r{level} selected for this chat. Reply only {badge}. No tools or delegation.")
+            return _message(f"Relay /r{level}. "+notice)
         # Keep the reminder short and omit it on subsequent model calls in a turn.
-        mode=" Codex inactive. Omit primary and astra_task; use Claude only."
+        mode=" Codex inactive. Claude only."
         if {"GPT","A","B"}<=blocked or "GPT" in blocked and required=="astra":
             mode=" User restrictions prevent this delegation. Stop without using workers."
         elif "GPT" in blocked:
-            mode=" Codex excluded. Omit primary and astra_task. Never delegate to GPT."
+            mode=" Codex excluded. Claude only."
         elif routing.enabled():
             pref=routing.recommend(text,previous_primary(conversation_id,folder))
-            mode=" "+routing.policy_prompt(level,pref)
+            mode=" "+routing.policy_prompt(level,pref,blind=True)
         elif required=="astra":
             mode=" Required Astra primary unavailable. Stop without delegating."
         if blocked.intersection(("A","B")):
             mode+=" Do not use Claude accounts "+", ".join(sorted(blocked-{"GPT"}))+"."
         return _message(
             f"Relay /r{level} level={level} claude_effort={PROFILES[level][5]}. "
-            f"Start prose with {badge}. Omit for exact formats. Keep protocol, "
-            "account limits and checks. Dual public/synthetic only."+mode)
+            +notice+"Keep checks and account limits. Dual public/synthetic only."+mode)
     except (OSError,ValueError,TypeError,RecursionError):
         if target:
             return _deny(BAD_STATE)

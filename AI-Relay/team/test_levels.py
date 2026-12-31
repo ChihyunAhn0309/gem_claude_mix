@@ -176,6 +176,29 @@ class Routing(unittest.TestCase):
             self.assertEqual(r["status"],status)
             self.assertNotIn("answer",r)
 
+    def test_suspected_code_truncation_is_flagged_on_end_turn(self):
+        prefix_cut="```cpp\n p, uint8_t v) {\n  return;\n}\n```"
+        unclosed="```cpp\nvoid setup() {}\n"
+        for n,text in ((26431,prefix_cut),(12000,prefix_cut),(12000,unclosed),
+                       (12000,"example\n~~~cpp\nvoid setup() {}\n```")):
+            with self.subTest(n=n,text=text):
+                result=self._observed(n,answer=text)
+                notice="reported_above_request_limit_and_truncated" if n>16000 else "truncated_suspected"
+                self.assertEqual(result["output_notice"],notice)
+                self.assertEqual(result["status"],"truncation_suspected")
+                self.assertEqual((result["answer"],result["tokens"]["output"]),(text,n))
+        missing=self._observed(None,answer=unclosed)
+        self.assertEqual((missing["status"],missing["output_notice"]),("usage_unconfirmed","truncated_suspected"))
+
+    def test_balanced_markdown_and_indented_functions_are_complete(self):
+        for text in ("```cpp\nvoid setup() {}\n```", "```js\r\n  function f(x,y) {return x+y}\r\n```",
+                     "~~~cpp\n  int f(int a, int b) {return a+b;}\n~~~~",
+                     "````md\n```cpp\n````", "```inline code```", "```cpp\n  if (x) {}\n```"):
+            with self.subTest(text=text):
+                result=self._observed(12000,answer=text)
+                self.assertEqual(result["status"],"ok")
+                self.assertNotIn("output_notice",result)
+
     def test_incomplete_usage_cannot_pass_silently(self):
         for n in (None,"missing",True,-1,"32",0.1):
             result=self._observed(n)
