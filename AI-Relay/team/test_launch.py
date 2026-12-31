@@ -86,6 +86,72 @@ class LauncherTest(unittest.TestCase):
             return path
         self.ledger.side_effect = read_record
 
+    def test_cli_exclusions_precede_dispatch_even_when_logged_in(self):
+        self.stub_batch(3,"dual",("analyst","critic"))
+        with patch.object(launch.routing,"enabled",return_value=True):
+            for task,flags in (("Codex 제외하고 Claude로만 통계 분석",[]),("수학적 유도",["--no-codex"])):
+                code,msg=self.call("3",task,"--workspace",str(self.folder),*flags)
+                self.assertEqual(code,0,msg)
+                cmd,_,env,*_=self.invoke.call_args.args
+                self.assertNotIn("AI_RELAY_PRIMARY",env)
+                self.assertNotIn("primary",self.route_json(cmd[cmd.index("-p")+1]))
+            self.invoke.reset_mock()
+            for task in ("Gemini만 사용", "Claude A 제외", "Claude B 제외", "Astra 주 담당. GPT 제외"):
+                self.assertEqual(self.call("3",task)[0],2)
+            self.assertEqual(self.call("3","Astra 주 담당 통계 분석","--no-codex")[0],2)
+            self.invoke.assert_not_called()
+        self.assertEqual(self.call("3","Astra 주 담당 통계 분석")[0],2)
+        self.invoke.assert_not_called()
+
+    def test_user_veto_prevents_automatic_scientific_route(self):
+        for text in ("코덱스에게는 보내지 마", "Do not send to Codex.", "GPT로는 보내지 말고",
+                     "GPT에겐 보내지 마", "Do not share this with GPT", "아스트라한테는 위임하지 마"):
+            self.assertIn("GPT",launch.routing.exclusions("/r3 통계 분석. "+text),text)
+        with patch.object(launch.local_ops,"_check",return_value=True), patch.object(
+                launch.local_ops,"_codex_capabilities") as capabilities:
+            self.assertEqual(self.call("3","/local check","--no-codex")[0],0)
+            capabilities.assert_not_called()
+
+    def test_tool_failure_overrides_success_and_blocks_adoption(self):
+        self.stub_batch(3,"dual",("analyst","critic"))
+        frames=self.stream(response="DO NOT FORWARD").splitlines()
+        frames.insert(2,json.dumps({"event":"step_update","step_update":{
+            "conversation_id":"mock","state":"ERROR","step_type":"run_command",
+            "tool_name":"run_command","tool_info":{"error":"test failed"}}}).encode())
+        self.invoke.return_value.stdout=b"\n".join(frames)+b"\n"
+        with patch.object(launch.usage_log,"record",return_value={"status":"recorded"}) as log:
+            code,msg=self.call(*self.args,"--research-id","unit-exp")
+        self.assertEqual(code,1,msg)
+        self.assertEqual(log.call_args.kwargs["outcome"],"failed")
+        self.assertEqual(log.call_args.kwargs["failure"],"tool_failed")
+        self.assertNotIn("DO NOT FORWARD",msg)
+        state=launch.research_state.recover(self.folder,"unit-exp")
+        self.assertEqual((state["revision"],state["delivery"],state["decision"]),(1,"failed","hold"))
+        self.assertIsNone(state["verified"])
+
+    def test_journal_has_no_implicit_adoption_on_success(self):
+        self.stub_batch(3,"dual",("analyst","critic"))
+        self.invoke.return_value.stdout=self.stream().replace(b'"mock"',b'"11111111-2222-4333-8444-555555555555"')
+        code,msg=self.call(*self.args,"--research-id","exp-z","--new-thread")
+        self.assertEqual(code,0,msg)
+        self.assertIn("delivery=complete · decision=hold",msg)
+        state=launch.research_state.recover(self.folder,"exp-z")
+        self.assertEqual((state["revision"],state["verified"]),(1,None))
+        self.assertEqual(state["pending"][0]["reasons"],["missing_manifest"])
+        with patch.object(launch.research_state,"record",side_effect=launch.research_state.Invalid("revision_conflict")):
+            self.assertEqual(self.call(*self.args,"--research-id","exp-z")[0],5)
+        self.assertEqual(self.invoke.call_count,2)
+
+    def test_routing_intent_and_fixed_study_are_distinct(self):
+        r=launch.routing
+        for prompt in ("표본분산의 불편성 보여줘","50개 표본의 신뢰구간 유도","Prove a confidence interval has 95 percent coverage"):
+            self.assertEqual(r.recommend(prompt),"astra")
+        self.assertEqual(r.recommend("신뢰구간 평가"),"opus")
+        self.assertEqual(r.recommend("신뢰구간 평가",study=True),"astra")
+        self.assertEqual(r.recommend("Astra 주 담당 신뢰구간 평가"),"astra")
+        with patch.object(r,"enabled",return_value=True):
+            r.validate_scope("Astra 주 담당 Claude A 제외",launch.team_plan(3))
+
     def test_preview_uses_shared_plan_only(self):
         for name, effort in (("1", "low"), ("표준", "medium"), ("L3", "high"),
                              ("4", "xhigh"), ("정밀", "xhigh"), ("L5","xhigh"), ("최우선", "xhigh")):
@@ -487,6 +553,7 @@ class LauncherTest(unittest.TestCase):
                 self.assertNotIn("Gemini 세션 모델 확인", out)
                 self.assertNotIn("모델의 답변", out)
                 self.assertNotIn("unconfirmed", out)
+                self.assertRegex(out,r"\[(?:invalid_stream|model_changed|missing_model)\]")
                 self.invoke.assert_called_once()
 
     def test_cli_hard_failures_do_not_print_rejected_answers_or_retry(self):

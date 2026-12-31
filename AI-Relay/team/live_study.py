@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 from secrets import SystemRandom
+import stat
 import sys
 import time
 import tempfile
@@ -33,7 +34,7 @@ REFUSAL = re.compile(r"(?i)(?:cannot|can't|unable to) (?:assist|answer|comply|he
 PRIVATE = re.compile(r"(?i)password|authorization|api[_ -]?key|access[_ -]?token|"
                      r"(?:secret|token|비밀번호|인증키)\s*[:=]\s*\S+|"
                      r"(?<![\d.])(?:\+82[ .-]?1|01)[016789][ .-]?\d{3,4}[ .-]?\d{4}(?!\d)|"
-                     r"(?:^|\s)/(?:[a-z0-9_.-]+/)+[a-z0-9_.-]+|[a-z]:\\|"
+                     r"(?:^|\s)/(?:[a-z0-9_.-]+/)+[a-z0-9_.-]+|"
                      r"gemini|claude|codex|astra|opus|gpt|openai|anthropic|제미나이|클로드|코덱스|"
                      r"neon|carbon|sonnet|네온|카본|소넷|아스트라|오푸스|"
                      r"(?<![a-z])(?:analyst|builder|optimizer|critic|tester|reviewer|replicator|peer)(?![a-z])|"
@@ -163,13 +164,13 @@ def _answer_failure(text, batch, bridge):
     scan = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
     if REFUSAL.search(scan):
         return "refusal"
-    if (not scan.strip() or batch.casefold() in scan.casefold() or bridge.UNTRUSTED.search(text)
-            or bridge.private_answer(scan) or any(p.search(scan) for p in (bridge.SECRET, bridge.UNTRUSTED, PRIVATE))):
+    if (not scan.strip() or batch.casefold() in scan.casefold() or bridge.response_checks.classify(text)
+            or bridge.response_checks.classify(scan) or PRIVATE.search(scan)):
         return "other"
     return None
 
 
-def run(folder):
+def run(folder, *, production=False):
     if __package__:
         from . import launch
     else:
@@ -181,6 +182,11 @@ def run(folder):
         print(problem)
         return 2
     folder.mkdir(mode=0o700)
+    # Preserve the paired CSV schema. Only the launcher's treatment code
+    # changes. The scorer reads this marker outside the blinded answer set.
+    policy = "P" if production else "B"
+    with (folder / "policy.txt").open("xb") as marker:
+        marker.write(policy.encode("ascii"))
     blind = folder / "blind"
     blind.mkdir(mode=0o700)
     rows = [dict(case=c, arm=a, level=3) for c, order in pilot.PLAN for a in order]
@@ -193,7 +199,7 @@ def run(folder):
         failure = "other"
         try:
             plan = launch.team_plan(3)
-            plan["study_arm"] = row["arm"]
+            plan["study_arm"] = policy if row["arm"] == "B" else "A"
             # Keep the console free of solutions, model labels and CLI diagnostics.
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 code = launch.launch(pilot.CASES[row["case"]], plan, None, theory=True, study=summary)
@@ -246,7 +252,23 @@ def read(path, fields):
     return rows
 
 
-def _validate_live(row):
+def _policy(folder):
+    path = folder / "policy.txt"
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return "B"  # Historical runs predate the policy marker.
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("invalid study marker")
+    with path.open("rb") as marker:
+        code = marker.read(2)
+    if code not in (b"B", b"P"):
+        raise ValueError("unknown study policy")
+    return code.decode("ascii")
+
+
+def _validate_live(row, policy="B"):
     """The automatic export has a fixed L3 plan. Keep the manual CSV parser independent."""
     parsed = pilot.parse(row.copy())
     graded = parsed["outcome"] in pilot.OUTCOMES[:3]
@@ -258,7 +280,7 @@ def _validate_live(row):
         raise ValueError("incomplete observation")
     route = parsed["route"]
     if graded:
-        primary = routing.recommend(pilot.CASES[row["case"]],study=True) if row["arm"] == "B" else None
+        primary = routing.recommend(pilot.CASES[row["case"]],study=policy=="B") if row["arm"] == "B" else None
         if (route == "unknown" or (route == "primary") != (primary == "astra")
                 or not parsed["gemini_total"]):
             raise ValueError("unexpected study route")
@@ -292,6 +314,7 @@ def _validate_live(row):
 
 
 def score(folder):
+    policy = _policy(folder)
     rows = read(folder / "observations.csv", OBSERVED)
     grades = read(folder / "blind" / "grades.csv", GRADES)
     by_id = {r["id"]:r for r in rows if r["id"]}
@@ -309,27 +332,31 @@ def score(folder):
         # run() stops on the first failure. All later rows are unobserved.
         if bool(row["outcome"]) == stopped:
             raise ValueError("unexpected observation order")
-        _validate_live(row)
+        _validate_live(row, policy)
         stopped |= row["outcome"] == "failed"
         row.pop("id")
     target = folder / "pilot.csv"
     write(target, pilot.FIELDS, rows)
-    print(json.dumps(pilot.summarize(target), indent=2))
+    print(json.dumps({"policy":"production" if policy == "P" else "historical",
+                      **pilot.summarize(target)}, indent=2))
     return 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--live", type=Path, metavar="NEW_DIR", help="L3 최대 12회, B의 통계 과제는 Astra 주 담당으로 고정한 비교시험")
+    mode.add_argument("--live", type=Path, metavar="NEW_DIR", help="L3 최대 12회, 기본은 B의 통계 과제를 Astra에 배정하는 기존 비교시험")
     mode.add_argument("--score", type=Path, metavar="DIR", help="채점한 grades.csv와 관측치를 pilot.csv로 병합")
+    parser.add_argument("--production", action="store_true", help="--live에서 B의 주 담당을 현재 운영 규칙으로 선정")
     args = parser.parse_args(argv)
+    if args.production and not args.live:
+        parser.error("--production은 --live와 함께 사용하세요. 채점 시에는 저장된 배정 규칙을 읽습니다.")
     try:
-        return run(args.live) if args.live else score(args.score)
+        return run(args.live, production=args.production) if args.live else score(args.score)
     except FileExistsError:
         print("기존 폴더나 파일을 덮어쓰지 않습니다.")
     except (OSError, ValueError, KeyError, TypeError, csv.Error):
-        print("폴더와 CSV 양식, 번호별 채점 누락을 확인하세요. 자동 재실행하지 않습니다.")
+        print("폴더와 policy.txt, CSV 양식, 번호별 채점 누락을 확인하세요. 자동 재실행하지 않습니다.")
     return 2
 
 

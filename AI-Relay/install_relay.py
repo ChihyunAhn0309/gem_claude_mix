@@ -18,6 +18,7 @@ import shortcuts
 # Each digest is for the original bytes of this particular skill, including EOLs.
 OLDER_SKILLS = {
     "r2": {
+        "561a032ca42d5d20ced762483a6347f2643e67b2b9510ae0c2eeb27ad65bc87d",
         "b1cc2ba831c2c624740898306c2cfd49ce838abc973bc98ab4bf248eed3ce3f8",
         "daabdb23878acae27bcbebe01f494158654a27a5cef2b3238c5a6223ccbf15c2",
         "2390d7b50d37530951b5b2a79b0ecd80d329acbc95118f19bb9e76eb997b884c",
@@ -25,6 +26,7 @@ OLDER_SKILLS = {
         "11998c70b3e1e568ccb7d0c5503ad20f645e365a634cc759522e214a39ef97bb",
     },
     "r1": {
+        "66c406622c37aa577cf1ff1be3cb2335bfde2997cd8b9fd6eebd8f4e2789dc66",
         "c65f0dfc2ff5f20af70d46179c7ee81c4c247e8ab3150ed26db410fa80fa3585",
         "5063a702faf4fad5745feb4a1a6fc8a6ba1f4d92267110027101cb4476dfd29d",
         "cc6bce835cdd198822b4cbad9fd3ae8588818c5d81fa9b947ef938f112063eab",
@@ -32,6 +34,7 @@ OLDER_SKILLS = {
         "6612019f40f2b2779c86d4b2c187079bf997075f4dbfade9c44c8501ae31b7d1",
     },
     "claude-team": {
+        "e9bc7126ac7218c1d7cb76dc256b8b6e7e617f8d8568204de48d645d37293283",
         "29286b9304545a112ad4b9ec5db1ae251ed2d748f83e4ca475779a0c0ad0213c",
         "b5f5302445db1d2200c19cf277fbb6048a40b3efec653066cd88b4aa856dbfe2",
         "7bd2ec902b38f3eefb9a9b681e6be823a33d7c5443374c5e706d5a48de253768",
@@ -41,6 +44,7 @@ OLDER_SKILLS = {
         "375c940deb799f0d6cc0f5be11680500dcf336d245b9f3fba8dd9f6f09ae06fd",
     },
     "r3": {
+        "cb58f42f503f846769fa5f515d797711deee5baafc777ae181b7f31471e2f89e",
         "639d19e020a13afc00f5b8bc22b906af349df38d36123c90b11b3ea4eb64618f",
         "11e9d788d8b7805f4bd5a8d35ff98433cd6bae41a23763a5542632ed360bd050",
         "fac77b5c0161c00f3d88da73e21f2a733156dd8180ea196d45a06b2eb28ef194",
@@ -50,6 +54,7 @@ OLDER_SKILLS = {
         "f6ded598c5a4f555c9e084732a85e7ee3c9cf04e43f9dc023e97ba8a55cba513",
     },
     "r4": {
+        "0bd5f2a69861aa76a50bdc1259cc469976ded2468f7260f5652134b00f589a77",
         "f4e9aeeb321f3404337c733b6f1cb663715ee1af9e44c2a76239c7e468f26cb7",
         "cb5f8e392e77e179b0e5c788a9d90911a7681a4404e852e88b62e8794505f25a",
         "b87eac90dfd819db769276f9e70ee47be6580ce44db442c2b2b9f34e31773f49",
@@ -59,6 +64,7 @@ OLDER_SKILLS = {
         "30987d2a8a966c12ab7bcc9598b96c66e91c9512a9d9c17957c972de99dadbb2",
     },
     "r5": {
+        "38d07c96a92a0be6516f0aa98ef429a55e14de021cf5c64e2e77d6c5b7b2682d",
         "e04976ba04a5caee267de9fa7c0d84f769ec607d652c1993ff44f40c75b5c379",
         "846b86ac60f924bd792b333601aac155640a360a10d5b766a220feac865904bb",
         "c5ea8d68c8a93d391be2912952bba4f2c223a913072d04e6f64502e1a2e2c41c",

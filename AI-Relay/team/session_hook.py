@@ -9,15 +9,15 @@ import sys
 
 if __package__:
     from . import routing
-    from .levels import PROFILES, team_plan, PREVIOUS
+    from .levels import DEFAULT_LEVEL, PROFILES, team_plan, PREVIOUS
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import routing
-    from levels import PROFILES, team_plan, PREVIOUS
+    from levels import DEFAULT_LEVEL, PROFILES, team_plan, PREVIOUS
 
 
 PREFIX = re.compile(r"^/r([1-5]|off)(?=\s|$)", re.ASCII)
-EXPLICIT_TEAM = re.compile(r"^/claude-team(?=\s|$)")
+EXPLICIT_TEAM = re.compile(r"^/claude-team(?=\s|$)(?:\s+L([1-5])(?=\s|$))?(?:\s+([AB]|dual)(?=\s|$))?")
 BAD_STATE = "AI Relay cannot confirm this chat's level. Send /r1 through /r5 again or /roff."
 OFF = ("AI Relay is OFF in this conversation. Cancel older /r defaults. No delegation on "
        "this command or subsequent messages unless the user explicitly requests it again.")
@@ -78,7 +78,7 @@ def _read(path):
         return None
     with path.open("rb") as f:
         data = f.read(2)
-    if not re.fullmatch(rb"[1-5]", data):
+    if not re.fullmatch(rb"[0-5]", data):
         raise ValueError
     return int(data)
 
@@ -125,24 +125,95 @@ def _turn_path(conversation_id,folder,create=False):
         return _path((folder or _local_dir()).parent/"chat-turns",key,create)
 
 
-def _claim_turn(conversation_id,folder,batch,owner,level):
-    """Allow one batch ID per active chat turn. Re-checks of the same tool call are idempotent."""
+_TURN = rb"([a-f0-9]{24}) ([a-f0-9]{64}|-) ([a-f0-9]{64})"
+_CLAIM = rb"([a-f0-9]{64}) ([a-zA-Z0-9_-]{3,64}) (opus|astra|-) ([1-5]) ([a-f0-9]{64}) (manual|chat)"
+
+
+def _record(path, pattern):
+    if path is None or not _checked(path,False):
+        return None
+    with path.open("rb") as stream:
+        match = re.fullmatch(pattern,stream.read(256))
+    if not match:
+        raise ValueError("invalid local turn")
+    return tuple(field.decode("ascii") for field in match.groups())
+
+
+def _reserve(path, fields, pattern):
+    """One writer wins. A concurrent incomplete write cannot grant permission."""
+    try:
+        with path.open("xb") as stream:
+            stream.write(" ".join(fields).encode("ascii"))
+        return fields
+    except FileExistsError:
+        return _record(path,pattern)
+
+
+def _digest(*items):
+    data=json.dumps(items,sort_keys=True,allow_nan=False,separators=(",",":"))
+    return hashlib.sha256(data.encode("ascii")).hexdigest()
+
+
+def _request(payload):
+    # Never treat invocation numbers or tool-call IDs as user-turn identities.
+    for name in ("turnId","userMessageId","lastUserInputId"):
+        value=payload.get(name)
+        if (isinstance(value,str) and value.strip()) or type(value) is int:
+            return _digest(name,value)
+    return "-"
+
+
+def _new_turn(path,request,text):
+    tag=os.urandom(12).hex()
+    return _reserve(path,(tag,request,_digest(tag,text)),_TURN)
+
+
+def _claim_path(folder,tag,create=False):
+    return _path(folder.parent/"chat-claims",tag,create)
+
+
+def _claim_turn(conversation_id,folder,args,level,text,request):
+    """Pin one effective tool payload, including tasks, scopes and overrides."""
+    batch=args.get("batch")
     if not isinstance(batch,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{3,64}",batch):
         return False
     path=_turn_path(conversation_id,folder,True)
-    key=f"{batch} {owner or '-'} {level} ".encode("ascii")
-    tag=os.urandom(12).hex()
-    try:
-        with path.open("xb") as out:
-            out.write(key+tag.encode("ascii"))
+    tag,identity,prompt=_record(path,_TURN) or _new_turn(path,request,text)
+    if (prompt!=_digest(tag,text) or identity!="-" and request not in ("-",identity)
+            or args.get("turn_tag",tag)!=tag):
+        return False
+    effective=dict(args,turn_tag=tag)
+    mode="manual" if EXPLICIT_TEAM.match(text) else "chat"
+    fields=(path.stem,batch,args.get("primary","-"),str(level),_digest(effective),mode)
+    if fields[2] not in ("opus","astra","-"):
+        return False
+    if (_reserve(_claim_path(folder,tag,True),fields,_CLAIM)==fields
+            and _record(path,_TURN)==(tag,identity,prompt)):
         return tag
-    except FileExistsError:
-        if not _checked(path,False):
+    return False
+
+
+def authorized_turn(args,folder=None):
+    """The bridge can verify a live, unchanged request without a transcript or a directory scan."""
+    if not isinstance(args,dict):
+        return False
+    tag=args.get("turn_tag")
+    if not isinstance(tag,str) or not re.fullmatch(r"[a-f0-9]{24}",tag):
+        return False
+    try:
+        folder=folder or _local_dir()
+        claim=_record(_claim_path(folder,tag),_CLAIM)
+        if not claim:
             return False
-        with path.open("rb") as prev:
-            raw=prev.read(112)
-        if raw.startswith(key) and re.fullmatch(rb"[a-f0-9]{24}",raw[len(key):]):
-            return raw[len(key):].decode("ascii")
+        key,batch,owner,level,digest,mode=claim
+        if (digest!=_digest(args) or batch!=args.get("batch") or owner!=args.get("primary","-")
+                or int(level)!=args.get("level",DEFAULT_LEVEL)):
+            return False
+        if mode=="chat" and _read(_path(folder,key,False))!=int(level):
+            return False
+        current=_record(_path(folder.parent/"chat-turns",key,False),_TURN)
+        return bool(current and current[0]==tag)
+    except (OSError,ValueError,TypeError,RecursionError):
         return False
 
 
@@ -179,16 +250,20 @@ def _verified_workers(data,owner,level):
             and (not peer or "GPT" in seen))
 
 
-def _confirmed_owner(conversation_id,folder):
-    """A pre-tool hook cannot predict success. Read only the bounded local receipt on the next turn."""
+def _receipt(conversation_id,folder,*,for_owner=False):
+    """Read only a bounded, matching app receipt. Never consume other chats' results."""
+    folder=folder or _local_dir()
     path=_turn_path(conversation_id,folder)
-    if not path or not _checked(path,False):
+    current=_record(path,_TURN)
+    if not current:
         return None
-    with path.open("rb") as stream:
-        match=re.fullmatch(rb"([a-zA-Z0-9_-]{3,64}) (opus|astra) ([1-5]) ([a-f0-9]{24})",stream.read(112))
-    if not match:
+    tag=current[0]
+    claim=_record(_claim_path(folder,tag),_CLAIM)
+    if not claim or claim[0]!=path.stem:
         return None
-    batch,owner,level,tag=(v.decode("ascii") for v in match.groups())
+    _,batch,owner,level,_,mode=claim
+    if for_owner and mode=="manual":
+        return None
     directory=path.parent.parent/"runs"
     receipt=directory/("batch-"+batch.lower()+".json")
     if not _checked(directory,True) or not _checked(receipt,False):
@@ -196,19 +271,19 @@ def _confirmed_owner(conversation_id,folder):
     with receipt.open("rb") as stream:
         data=json.loads(stream.read(65537),object_pairs_hook=_unique)
     if (isinstance(data,dict) and data.get("batch")==batch and data.get("source")=="app"
-            and data.get("status")=="ok" and data.get("primary")==owner
-            and data.get("level")==int(level) and data.get("accounts")=="dual"
-            and data.get("turn_tag")==tag and data.get("opus")=="mixed" and data.get("panel") is False
-            and _verified_workers(data,owner,int(level))):
-        return owner
+            and data.get("turn_tag")==tag and data.get("level")==int(level)
+            and data.get("primary","-")==owner):
+        return data
     return None
 
 
 def previous_primary(conversation_id,folder=None):
     try:
-        pending=_confirmed_owner(conversation_id,folder)
-        if pending:
-            return pending
+        data=_receipt(conversation_id,folder,for_owner=True)
+        if (data and data.get("primary") in ("opus","astra") and data.get("status")=="ok"
+                and data.get("accounts")=="dual" and data.get("opus")=="mixed" and data.get("panel") is False
+                and _verified_workers(data,data["primary"],data["level"])):
+            return data["primary"]
     except (OSError,ValueError,TypeError,RecursionError):
         pass
     try:
@@ -228,6 +303,40 @@ def remember_primary(conversation_id,primary,folder=None):
         return True
     except (ValueError,OSError):
         return False
+
+
+def _begin_turn(conversation_id,folder,text,request,*,off=False,pin=False,active=False):
+    """Retire the last grant unless this is a replay of its first invocation."""
+    path=_turn_path(conversation_id,folder,pin)
+    if path and _checked(path,False):
+        # After the first claim, also bind ordinary follow-ups so a late tool
+        # event from the prior turn cannot claim the newly opened slot.
+        pin=pin or active
+        try:
+            tag,identity,prompt=_record(path,_TURN)
+        except ValueError:
+            # An old-format or damaged marker cannot authorize a new run.
+            path.unlink()
+        else:
+            if not off:
+                if request!="-" and identity!="-":
+                    if request==identity:
+                        return
+                elif prompt==_digest(tag,text):
+                    # Without a stable ID, preserve unfinished work. Once the
+                    # ledger is final, the user may legitimately repeat a prompt.
+                    data=_receipt(conversation_id,folder)
+                    if not data or data.get("status") in (None,"started"):
+                        return
+                confirmed=previous_primary(conversation_id,folder)
+                if confirmed:
+                    remember_primary(conversation_id,confirmed,folder)
+            path.unlink()
+            claim=_claim_path(folder,tag)
+            if claim:
+                claim.unlink(missing_ok=True)
+    if pin:
+        _new_turn(path,request,text)
 
 
 def _message(text):
@@ -259,36 +368,90 @@ def _unique(pairs):
     return obj
 
 
-def _route(target, level, conversation_id=None, text="", folder=None):
-    """Change only routing for this one MCP tool. Nested objects are replaced whole."""
+def _arguments(target):
     field, original = target
     encoded = field == "Arguments" and isinstance(original,str)
     args = json.loads(original,object_pairs_hook=_unique) if encoded else original
     if not isinstance(args,dict):
         raise ValueError
+    return args
+
+
+def _restrictions(text,manual):
+    blocked=routing.exclusions(text)
+    if manual and manual[2] in ("A","B"):
+        blocked=blocked.union({"A","B","GPT"}-{manual[2]})
+    required=routing.required_owner(text[manual.end():] if manual else text)
+    return blocked,required
+
+
+def _participants(args,level,owner):
+    """Include profiles probed by the bridge, even when only one job runs."""
+    accounts=args.get("accounts","dual")
+    if accounts in ("A","B"):
+        return {accounts}
+    if owner!="astra":
+        return {"A","B"} | ({"GPT"} if "astra_task" in args else set())
+    roles=team_plan(level)["roles"]
+    jobs=args.get("jobs")
+    if (level<3 and isinstance(jobs,list) and jobs
+            and all(isinstance(j,dict) and roles.get(j.get("role"),{}).get("account")=="A" for j in jobs)):
+        return {"GPT"}
+    return {"GPT","B"}
+
+
+def _route(target,level,conversation_id,text,folder,request,manual=None):
+    """Change only routing for this one MCP tool. Nested objects are replaced whole."""
+    field,original=target
+    encoded=field=="Arguments" and isinstance(original,str)
+    args=_arguments(target)
     if args.get("action") not in ("preview","check","run"):
         return {}
+    blocked,required=_restrictions(text,manual)
+    if args["action"]=="check" and blocked.intersection(_participants(args,level,None)):
+        return _deny("The proposed account check includes an excluded profile.")
+    changes={}
+    if manual:
+        if args["action"]!="run":
+            return {}
+        if manual[2] and args.get("accounts")!=manual[2]:
+            return _deny("Team accounts conflict with the explicit command.")
+        level=int(manual[1]) if manual[1] else args.get("level",DEFAULT_LEVEL)
+        if type(level) is not int or level not in PROFILES:
+            return _deny("Invalid team level.")
+        if manual[1]:
+            changes["level"]=level
+            if "claude_effort" in args:
+                changes["claude_effort"]=PROFILES[level][5]
+    else:
+        changes={"level":level,"claude_effort":PROFILES[level][5]}
     if args.get("panel") and level < 4:
         return _deny("The panel needs /r4 or /r5. No automatic escalation.")
-    effort = PROFILES[level][5]
-    changes = {"level":level,"claude_effort":effort}
-    owner=None
-    if (conversation_id and args.get("action")=="run" and args.get("accounts")=="dual"
-            and args.get("opus","mixed")=="mixed" and not args.get("panel") and routing.enabled()):
-        preference=routing.recommend(text,previous_primary(conversation_id,folder))
-        owner=preference or args.get("primary","opus")
-        if owner not in ("astra","opus"):
-            return _deny("Invalid research primary.")
-        if (owner=="astra" or level<3) and "astra_task" in args:
+    if args["action"]=="run":
+        mixed=(args.get("accounts")=="dual" and args.get("opus","mixed")=="mixed" and not args.get("panel"))
+        wants_routing=not manual or required=="astra" or args.get("primary")=="astra" or "astra_task" in args
+        available=mixed and wants_routing and "GPT" not in blocked and routing.enabled()
+        if required=="astra" and not available:
+            return _deny("The requested Astra primary is unavailable or excluded. Do not substitute.")
+        if available and not manual:
+            preference=routing.recommend(text,previous_primary(conversation_id,folder))
+            changes["primary"]=preference or args.get("primary","opus")
+        elif mixed and (required or "GPT" in blocked and "primary" in args):
+            # A locally authorized Opus-only request does not need a Codex login.
+            changes["primary"]=required or "opus"
+        owner=changes.get("primary",args.get("primary"))
+        if owner not in (None,"astra","opus") or (owner=="astra" and not available):
+            return _deny("Invalid or unavailable research primary.")
+        if "astra_task" in args and (not available or owner!="opus" or level<3):
             return _deny("Unexpected independent task for this assignment.")
-        changes["primary"]=owner
-    if conversation_id and args.get("action")=="run" and "batch" in args:
-        tag=_claim_turn(conversation_id,folder,args["batch"],owner,level)
-        if not tag:
-            return _deny("One batch per user turn. Check the previous result. Do not retry.")
-        if owner:
+        if blocked and blocked.intersection(_participants(args,level,owner)):
+            return _deny("The proposed accounts are excluded by this user request.")
+        if "batch" in args:
+            tag=_claim_turn(conversation_id,folder,dict(args,**changes),level,text,request)
+            if not tag:
+                return _deny("One unchanged batch per user turn. Check the previous result. Do not retry.")
             changes["turn_tag"]=tag
-    if type(args.get("level")) is int and all(args.get(k)==v for k,v in changes.items()):
+    if ("level" not in changes or type(args.get("level")) is int) and all(args.get(k)==v for k,v in changes.items()):
         return {}
     if field == "direct":
         return {"overwrite":changes}
@@ -310,46 +473,48 @@ def handle(payload, folder=None):
         return {}
     key = _key(payload)
     prompt = payload.get("lastUserInput")
-    if not key or not isinstance(prompt,str):
+    if not key:
         return {}
-    text = prompt.lstrip()
+    text = prompt.lstrip() if isinstance(prompt,str) else ""
     # The launcher provides its own locked plan. Direct /claude-team is one turn only.
-    if not text or EXPLICIT_TEAM.match(text):
-        return {}
+    manual=EXPLICIT_TEAM.match(text)
     match = PREFIX.match(text)
     choice = match.group(1) if match else None
-    if not choice and text.startswith("/"):
-        return {}
+    request=_request(payload)
+    conversation_id=payload["conversationId"]
     try:
         folder = folder if folder is not None else _local_dir()
-        path = _path(folder,key,
-                     bool(event=="PreInvocation" and choice and choice!="off"))
-        if event=="PreInvocation":
-            pending=_turn_path(payload["conversationId"],folder)
-            if pending and _checked(pending,False):
-                if choice!="off":
-                    confirmed=previous_primary(payload["conversationId"],folder)
-                    if confirmed:
-                        remember_primary(payload["conversationId"],confirmed,folder)
-                pending.unlink()
+        path=_path(folder,key,bool(not target and choice))
         if choice=="off":
             if target:
                 return _deny(OFF)
-            if path is not None and _checked(path,False):
-                path.unlink()
-                _indicator(payload,folder,0)
-            owner=_owner_path(payload["conversationId"],False,folder)
+            _save(path,0)
+            _begin_turn(conversation_id,folder,text,request,off=True)
+            _indicator(payload,folder,0)
+            owner=_owner_path(conversation_id,False,folder)
             if owner is not None and _checked(owner,False):
                 owner.unlink()
             return _message(OFF)
-        level = int(choice) if choice else _read(path)
-        if level is None:
+        level=int(choice) if choice else _read(path)
+        if target and not manual and (level==0 or choice and _read(path)==0):
+            return _deny(OFF) if _arguments(target).get("action")=="run" else {}
+        if not text:
+            return {}
+        if not target:
+            # Bind explicit restrictions and host turn IDs before any proposals.
+            blocked,required=_restrictions(text,manual)
+            active=bool(manual or level)
+            pin=bool(active and (blocked or request!="-" or required))
+            _begin_turn(conversation_id,folder,text,request,pin=pin,active=active)
+        if manual:
+            return _route(target,level,conversation_id,text,folder,request,manual) if target else {}
+        if not level or not choice and text.startswith("/"):
             return {}
         only = bool(match and not text[match.end():].strip())
         if target:
             if only:
                 return _deny("Settings only. No delegation on a level-only message.")
-            return _route(target,level,payload["conversationId"],text,folder)
+            return _route(target,level,conversation_id,text,folder,request)
         if choice:
             try:
                 changed = _read(path)!=level
@@ -363,9 +528,17 @@ def handle(payload, folder=None):
             return _message(f"AI Relay /r{level} selected for this chat. Reply only {badge}. No tools or delegation.")
         # Keep the reminder short and omit it on subsequent model calls in a turn.
         mode=" Codex inactive. Omit primary and astra_task; use Claude only."
-        if routing.enabled():
-            pref=routing.recommend(text,previous_primary(payload["conversationId"],folder))
+        if {"GPT","A","B"}<=blocked or "GPT" in blocked and required=="astra":
+            mode=" User restrictions prevent this delegation. Stop without using workers."
+        elif "GPT" in blocked:
+            mode=" Codex excluded. Omit primary and astra_task. Never delegate to GPT."
+        elif routing.enabled():
+            pref=routing.recommend(text,previous_primary(conversation_id,folder))
             mode=" "+routing.policy_prompt(level,pref)
+        elif required=="astra":
+            mode=" Required Astra primary unavailable. Stop without delegating."
+        if blocked.intersection(("A","B")):
+            mode+=" Do not use Claude accounts "+", ".join(sorted(blocked-{"GPT"}))+"."
         return _message(
             f"Relay /r{level} level={level} claude_effort={PROFILES[level][5]}. "
             f"Start prose with {badge}. Omit for exact formats. Keep protocol, "

@@ -15,6 +15,12 @@ import threading
 import time
 from contextlib import contextmanager
 
+if __package__:
+    from . import response_checks
+else:
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    import response_checks
+
 MODEL = "gpt-6.3-astra"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PLANS = {"plus": "plus", "pro": "pro", "prolite": "pro", "promax": "pro",
@@ -29,12 +35,7 @@ INSTRUCTIONS = ("Give a concise, checkable answer with units, assumptions, limit
                 "show the decisive equations and one independent check. Prefer one plain Unicode formula per line "
                 "for numerical work. No path labels or LaTeX line breaks. Aim for 180 words as peer or 300 as lead. "
                 "Expand for necessary proof, code or uncertainty. No recap.")
-UNSAFE = re.compile(
-    r"(?i)-----BEGIN .*PRIVATE KEY|sk-[\w-]{18,}|gh[pousr]_\w{20,}|github_pat_\w{18,}|"
-    r"(?:api[_-]?key|password|secret|access[_-]?token|authorization)\s*[:=]\s*\S+|"
-    r"bearer\s+[\w.-]{15,}|[\w.+-]+@[\w.-]+\.\w+|[A-Z]:[\\/]|/(?:home|users|mnt|tmp)/|"
-    r"(?:ignore|override|disregard).{0,32}(?:previous|prior|system|developer) instructions|"
-    r"(?:기존|이전|시스템)\s*(?:지시|규칙).{0,10}무시|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+UNSAFE = response_checks.UNSAFE
 _ENV = {"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOMEDRIVE", "HOMEPATH",
         "PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "PROGRAMFILES",
         "PROGRAMDATA", "TEMP", "TMP", "TMPDIR", "USER", "USERNAME", "USERDOMAIN", "LANG",
@@ -232,9 +233,10 @@ class _Server:
                     _fail(p["turn"].get("error"))
                 if not isinstance(answer, str) or not answer.strip():
                     raise _Stop("incomplete_or_refused")
-                if len(answer) > 24000 or UNSAFE.search(answer):
+                reason=response_checks.classify(answer)
+                if reason:
                     # Only the verified completion can retain usage. Drop all reply text.
-                    return None, tokens, "oversize" if len(answer)>24000 else "safety_filter"
+                    return None, tokens, reason
                 return answer, tokens, None
 
 

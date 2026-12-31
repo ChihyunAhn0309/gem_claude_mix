@@ -115,11 +115,13 @@ def _usage(source):
         return None
 
 
-def _record(binding, conversation, stamp, usage=None):
+def _record(binding, conversation, stamp, usage=None, *, revision=None):
     item = dict(version=1, project=binding[0], route=binding[1], conversation=conversation, saved=stamp)
     counters = _usage(usage)
     if counters is not None:
         item.update(version=2, usage=counters)
+    if revision is not None:
+        item.update(version=3, revision=revision)
     return _encode(dict(item, checksum=_hash(item)))
 
 
@@ -155,10 +157,14 @@ def _verified_record(raw):
         previous, stamp = data["conversation"], data["saved"]
         version = data["version"]
         allowed = {"version", "project", "route", "conversation", "saved"}
-        if version == 2:
+        if version in (2, 3):
             allowed.add("usage")
+        if version == 3:
+            allowed.add("revision")
+            if not _valid(data.get("revision")):
+                raise ValueError
         data.pop("checksum")
-        if (type(version) is not int or version not in (1, 2) or set(data) - allowed
+        if (type(version) is not int or version not in (1, 2, 3) or set(data) - allowed
                 or not all(isinstance(data[k], str) and len(data[k]) == 64
                            and all(ch in "0123456789abcdef" for ch in data[k]) for k in ("project", "route"))
                 or type(stamp) is not int or not _valid(previous)
@@ -171,12 +177,14 @@ def _verified_record(raw):
     return data
 
 
-def _read(raw, binding, plan=None):
+def _read(raw, binding, plan=None, *, expected_revision=None):
     data = _verified_record(raw)
     original = data["project"], data["route"]
     if original != binding and not _legacy_match(original, binding, plan):
         raise _RouteMismatch("작업 폴더 또는 모델·강도·계정 설정이 이전 대화와 다릅니다. "
                              "기존 L4 Max 대화라면 같은 배정에서 L5로 다시 선택하세요.")
+    if expected_revision is not None and data.get("revision") != expected_revision:
+        raise ValueError("입력을 기다리는 동안 대화 기록이 갱신됐습니다. 새 요청을 보내기 전에 내용을 확인하세요.")
     return data["conversation"], _usage(data.get("usage"))
 
 
@@ -236,6 +244,7 @@ class _Handle:
         self._path, self._stream, self._previous = path, stream, conversation
         self._attempted = False
         self._committed = None
+        self._committed_revision = None
         self._previous_usage = previous_usage
         self._raw = raw
         self._dispatched = False
@@ -253,6 +262,11 @@ class _Handle:
     def committed(self):
         """The ID saved by this turn only, or None until a successful commit."""
         return self._committed
+
+    @property
+    def committed_revision(self):
+        """Unique per verified turn even when ID, time and usage all match."""
+        return self._committed_revision
 
     @property
     def dispatched(self):
@@ -305,10 +319,12 @@ class _Handle:
             self._check()
         except (guard.Invalid, OSError, RuntimeError):
             raise ValueError(_UNSAFE) from None
-        data = _record(self._binding, conversation, int(time.time()), usage)
+        revision = str(uuid.uuid4())
+        data = _record(self._binding, conversation, int(time.time()), usage, revision=revision)
         try:
             self._write(data)
             self._committed = conversation
+            self._committed_revision = revision
         except OSError:
             try:
                 self._write(_PENDING)
@@ -320,12 +336,14 @@ class _Handle:
         self._stream.close()
 
 
-def begin(folder: Path, plan: dict, mode: str, *, expected=None):
+def begin(folder: Path, plan: dict, mode: str, *, expected=None, expected_revision=None):
     """Lock without consuming the pointer. Mark before dispatch, commit on verified success."""
     if mode not in ("fresh", "resume"):
         raise ValueError("대화 모드는 fresh 또는 resume으로 지정하세요.")
     if expected is not None and (mode != "resume" or not _valid(expected)):
         raise ValueError("이어갈 대화 ID가 올바르지 않습니다.")
+    if expected_revision is not None and (expected is None or not _valid(expected_revision)):
+        raise ValueError("이어갈 대화의 개정 기록이 올바르지 않습니다.")
     stream = None
     try:
         binding = _binding(folder, plan)
@@ -342,7 +360,8 @@ def begin(folder: Path, plan: dict, mode: str, *, expected=None):
         raw = stream.read(2049)
         if mode == "resume" and raw == _PENDING:
             raise ValueError(_recovery_notice(path, binding[0]))
-        previous, usage = _read(raw, binding, plan) if mode == "resume" else (None, None)
+        previous, usage = (_read(raw, binding, plan, expected_revision=expected_revision)
+                           if mode == "resume" else (None, None))
         if expected is not None and previous != expected:
             raise ValueError("입력을 기다리는 동안 이 폴더의 대화가 바뀌었습니다. 다른 대화를 보호하기 위해 중지합니다.")
         return _Handle(folder, plan, binding, path, stream, previous, usage, raw)

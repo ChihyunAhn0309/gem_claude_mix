@@ -36,8 +36,8 @@ class LiveTests(unittest.TestCase):
         n = self.run_mock.call_count
         batch = f"private-batch-{n}"
         rec = dict(batch=batch, accounts="dual", status="ok", level=3, workers=[])
-        if plan["study_arm"] == "B":
-            rec["primary"] = launch.routing.recommend(task,study=True)
+        if plan["study_arm"] in ("B","P"):
+            rec["primary"] = launch.routing.recommend(task,study=plan["study_arm"]=="B")
             if rec["primary"] == "astra" or n == 2:
                 rec["astra"] = {"mode":"primary" if rec["primary"] == "astra" else "peer"}
         roles = ["analyst", "critic"] + (["peer"] if n == 2 else [])
@@ -120,7 +120,8 @@ class LiveTests(unittest.TestCase):
             jobs.reverse()
 
     def test_live_requires_exact_opt_in_and_new_dir(self):
-        for args in ([], ["--li", str(self.root)], ["--live"], ["--live", "a", "--score", "a"]):
+        for args in ([], ["--li", str(self.root)], ["--live"], ["--live", "a", "--score", "a"],
+                     ["--production"], ["--score","a","--production"], ["--live","a","--prod"]):
             with self.assertRaises(SystemExit):
                 study.main(args)
         self.root.mkdir()
@@ -129,6 +130,7 @@ class LiveTests(unittest.TestCase):
 
     def test_end_to_end_blind_and_offline(self):
         self.assertEqual(study.main(["--live", str(self.root)]), 0)
+        self.assertEqual((self.root / "policy.txt").read_bytes(),b"B")
         self.assertEqual([(c.args[0], c.args[1]["study_arm"]) for c in self.run_mock.call_args_list],
                          [(study.pilot.CASES[q], arm) for q, order in study.pilot.PLAN for arm in order])
         self.assertNotIn("private", self.console.getvalue())
@@ -149,6 +151,7 @@ class LiveTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(study.main(["--score", str(self.root)]), 0)
         report = json.loads(out.getvalue())
+        self.assertEqual(report["policy"],"historical")
         self.assertEqual(report["pairs"]["both_pass"], 5)
         self.assertEqual(report["A"]["routes"], {"none":6})
         self.assertEqual(report["B"]["routes"], {"peer":1, "primary":3, "none":2})
@@ -159,6 +162,55 @@ class LiveTests(unittest.TestCase):
         for f in self.root.rglob("*"):
             if f.is_file():
                 self.assertNotIn("private", f.read_text(encoding="utf-8"))
+
+    def test_production_uses_live_route_for_launch_and_offline_scoring(self):
+        self.assertEqual(study.main(["--live",str(self.root),"--production"]),0)
+        marker=self.root/"policy.txt"
+        self.assertEqual(marker.read_bytes(),b"P")
+        self.assertFalse((self.root/"blind"/"policy.txt").exists())
+        self.assertEqual([(c.args[0],c.args[1]["study_arm"]) for c in self.run_mock.call_args_list],
+                         [(study.pilot.CASES[q],"P" if a=="B" else "A") for q,o in study.pilot.PLAN for a in o])
+        grades_path=self.root/"blind"/"grades.csv"
+        grades=study.read(grades_path,study.GRADES)
+        grades_path.unlink()
+        study.write(grades_path,study.GRADES,[dict(g,outcome="pass") for g in grades])
+        for invalid in (b"",b"x",b"P\n",b"PP",b"B"):
+            with self.subTest(marker=invalid):
+                marker.write_bytes(invalid)
+                self.assertEqual(study.main(["--score",str(self.root)]),2)
+                self.assertFalse((self.root/"pilot.csv").exists())
+        marker.write_bytes(b"P")
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(study.main(["--score",str(self.root)]),0)
+        result=json.loads(out.getvalue())
+        self.assertEqual(result["policy"],"production")
+        self.assertEqual(result["A"]["routes"],{"none":6})
+        self.assertEqual(result["B"]["routes"],{"none":5,"peer":1})
+        self.assertEqual(result["pairs"]["both_pass"],6)
+        self.assertEqual(self.run_mock.call_count,12)
+        self.preflight.assert_called_once()
+
+    def test_missing_policy_marker_is_historical(self):
+        self.mutate=lambda s: 1
+        self.assertEqual(study.run(self.root),1)
+        (self.root/"policy.txt").unlink()
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(study.main(["--score",str(self.root)]),0)
+        self.assertEqual(json.loads(out.getvalue())["policy"],"historical")
+        self.run_mock.assert_called_once()
+
+    def test_launcher_binds_production_and_historical_routes_before_dispatch(self):
+        self.enterContext(patch.object(launch.routing,"enabled",return_value=True))
+        invoke=self.enterContext(patch.object(launch.focused,"invoke_theory",side_effect=RuntimeError("offline")))
+        settings={"permissions":{"deny":[]}}
+        for arm,primary in (("A",None),("B","astra"),("P","opus")):
+            plan=dict(launch.team_plan(3),study_arm=arm)
+            observed={}
+            with self.assertRaisesRegex(RuntimeError,"offline"):
+                launch.run_gemini(study.pilot.CASES["T1"],plan,None,"mock",settings,
+                                  theory=True,observation=observed)
+            self.assertEqual(invoke.call_args.args[2].get("AI_RELAY_PRIMARY"),primary)
+            self.assertEqual(observed.get("route_requested"),primary)
 
     def test_no_ungraded_pass_or_untrusted_receipt_in_export(self):
         self.assertEqual(study.run(self.root), 0)
@@ -183,6 +235,9 @@ class LiveTests(unittest.TestCase):
         self.assertNotIn("private", self.console.getvalue())
 
     def test_blind_filter_preserves_math_and_rejects_identifiers(self):
+        mapping=r"$f:\mathbb{R}\to\mathbb{R}$"
+        self.assertIsNone(study._answer_failure(mapping,"batch-test",launch.bridge))
+        self.assertEqual(study._answer_failure(mapping+r" C:\users\private","batch-test",launch.bridge),"other")
         formulas = ("42/8 = 5.25건/초, 6/48 = 12.5%. p99 20→400ms, 1,900% 증가. "
                     "critical t = 2.571, 1 ± 2.571√(2/6), 95% CI [−0.484, 2.484]%p. "
                     "p=598/4096=0.14599609375. 0.019 > 0.05/3.")

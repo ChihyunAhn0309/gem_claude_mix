@@ -1,8 +1,11 @@
 """Opt-in thread reuse, offline tests on temporary folders only."""
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import uuid
@@ -35,7 +38,7 @@ class ContinuityTests(unittest.TestCase):
 
     def open(self, mode="fresh", **options):
         handle = reuse.begin(options.get("folder", self.folder), options.get("plan", self.plan), mode,
-                             expected=options.get("expected"))
+                             expected=options.get("expected"), expected_revision=options.get("expected_revision"))
         self.addCleanup(handle.close)
         return handle
 
@@ -90,7 +93,7 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(active.committed, self.conversation)
 
     def test_legacy_and_cumulative_usage_round_trip(self):
-        pointer = self.seed()
+        pointer = self.write_history(1)
         self.assertEqual(json.loads(pointer.read_bytes())["version"], 1)
         handle = self.open("resume")
         self.assertIsNone(handle.previous_usage)
@@ -100,7 +103,8 @@ class ContinuityTests(unittest.TestCase):
         handle.close()
         raw = pointer.read_bytes()
         self.assertNotIn(b"not-for-storage", raw)
-        self.assertEqual(json.loads(raw)["version"], 2)
+        self.assertEqual(json.loads(raw)["version"], 3)
+        self.assertEqual(json.loads(raw)["revision"], handle.committed_revision)
         self.assertEqual(json.loads(raw)["usage"], counts)
         handle = self.open("resume")
         self.assertEqual(handle.previous_usage, counts)
@@ -135,7 +139,7 @@ class ContinuityTests(unittest.TestCase):
         self.assertRaises(ValueError, self.open, "resume")
 
     def test_valid_pointer_without_valid_optional_counters(self):
-        pointer = self.seed()
+        pointer = self.write_history(1)
         item = json.loads(pointer.read_bytes())
         item.pop("checksum")
         item["version"] = 2
@@ -145,6 +149,66 @@ class ContinuityTests(unittest.TestCase):
             self.assertIsNone(handle.previous_usage)
             self.assertEqual(handle.conversation, self.conversation)
             handle.close()
+
+    def test_same_id_concurrent_commit_or_pending_blocks_runner_before_next_launch(self):
+        if __package__:
+            from . import thread_runner
+        else:
+            import thread_runner
+        args = SimpleNamespace(task="first", protect=[], thread="fresh", research_id="study")
+        for pending in (False, True):
+            sent = []
+            after = []
+
+            def launch(task, plan, folder, protected, *, thread, research_id):
+                sent.append(task)
+                self.assertEqual(research_id, "study")
+                self.assertIsNone(thread.committed_revision)
+                thread.commit(self.conversation)
+                return 0
+
+            def during_input():
+                if after:
+                    return ""
+                other = self.open("resume")
+                other.mark_dispatched()
+                if not pending:
+                    other.commit(self.conversation)
+                other.close()
+                after.append(next(self.directory.glob("*.json")).read_bytes())
+                return "must not be sent"
+
+            with patch.object(reuse.time, "time", return_value=100), \
+                    patch.object(thread_runner, "_next", side_effect=during_input), \
+                    patch.object(thread_runner.local_ops, "route", return_value=None), \
+                    redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(thread_runner.run(args, self.plan, self.folder, True, launch), 2)
+            self.assertEqual(sent, ["first"])
+            self.assertNotIn(self.conversation, output.getvalue())
+            self.assertEqual(after[0], next(self.directory.glob("*.json")).read_bytes())
+            if pending:
+                self.assertEqual(after[0], reuse._PENDING)
+                self.assertRaises(ValueError, self.open, "resume")
+            else:
+                self.assertEqual(json.loads(after[0])["conversation"], self.conversation)
+                self.assertIn("갱신", output.getvalue())
+
+    def test_revision_required_on_new_format_and_checked_under_lock(self):
+        pointer = self.seed()
+        item = json.loads(pointer.read_bytes())
+        self.assertEqual(item["version"], 3)
+        revision = item.pop("revision")
+        self.open("resume", expected=self.conversation, expected_revision=revision).close()
+        self.assertRaises(ValueError, self.open, "resume", expected_revision=revision)
+        self.assertRaises(ValueError, self.open, "resume", expected=self.conversation,
+                          expected_revision=str(uuid.uuid4()))
+        item.pop("checksum")
+        for malformed in (item, dict(item, revision="private")):
+            pointer.write_bytes(reuse._encode(dict(malformed, checksum=reuse._hash(malformed))))
+            self.assertRaises(ValueError, self.open, "resume")
+        self.write_history(1)
+        self.assertRaises(ValueError, self.open, "resume", expected=self.conversation,
+                          expected_revision=revision)
 
     def write_history(self, stamp, route=None, usage=None):
         project, current = reuse._binding(self.folder, self.plan)

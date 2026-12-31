@@ -47,6 +47,54 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(row["percentiles"][name],
                              {"status": "insufficient_samples", "min_samples": minimum})
 
+    def test_required_tails_are_inconclusive_even_after_median_improvement(self):
+        a = data(case(times=[10] * 3))
+        b = data(case(times=[1, 1, 1000]))
+        self.assertEqual(self.run_guard(a, b, 0)["cases"][0]["throughput_gain_pct"], 900)
+        opts = ("--require-tail", "p99", "--require-tail", "p95")
+        full = self.run_guard(a, b, 1, *opts)
+        short = self.run_guard(a, b, 1, *opts, "--summary")
+        for view in (full, short):
+            self.assertEqual(view["status"], "inconclusive")
+            self.assertEqual(view["inconclusive_count"], 1)
+            self.assertEqual(view["required_tails"], ["p95", "p99"])
+        self.assertEqual(short["first_failures"], full["cases"])
+        self.assertEqual(full["cases"][0]["missing_required"], ["p95", "p99"])
+        self.assertFalse(full["cases"][0]["regression"])
+
+    def test_required_tails_validate_each_case_and_python_arguments(self):
+        a = data(case("large", [10] * 100), case("smaller", [10] * 20))
+        doc = json.loads(a)
+        self.assertEqual(guard.compare(doc, doc, required_tails=("p95",))["status"], "pass")
+        full = guard.compare(doc, doc, required_tails=["p99", "p99"])
+        self.assertFalse(full["pass"])
+        self.assertEqual([row["status"] for row in full["cases"]], ["pass", "inconclusive"])
+        b = data(case("large", [12] * 100), case("smaller", [10] * 20))
+        self.assertEqual(self.run_guard(a, b, 1, "--require-tail", "p95")["status"], "fail")
+        self.run_guard(a, b, 2, "--require-tail", "p90")
+        for invalid in ("p95", None, {}, ["p90"], [True], [[]]):
+            with self.assertRaises(guard.Invalid):
+                guard.compare(doc, doc, required_tails=invalid)
+
+    def test_observed_work_rate_uses_explicit_wall_time_and_completion(self):
+        a = dict(case(work=1, times=[10] * 3), completed=3, wall_ms=30)
+        b = dict(case(work=1, times=[1, 1, 1000]), completed=3, wall_ms=1002)
+        row = self.run_guard(data(a), data(b), 1)["cases"][0]
+        self.assertFalse(row["pass"])
+        self.assertTrue(row["observed_throughput"]["regression"])
+        self.assertEqual(self.run_guard(data(a),data(b),1,"--summary")["regression_count"],1)
+        self.assertEqual(row["throughput_gain_pct"], 900)
+        self.assertEqual(row["throughput_gain_basis"], "reciprocal_median_estimate")
+        observed = row["observed_throughput"]
+        self.assertEqual(observed["baseline_work_per_s"], 100)
+        self.assertAlmostEqual(observed["candidate_work_per_s"], 3 / 1.002)
+        self.assertAlmostEqual(observed["gain_pct"], 3 / 1.002 - 100)
+        for bad in (dict(b, completed=2), dict(b, wall_ms=False), dict(b, wall_ms=0),
+                    case(work=1), dict(case(work=1), completed=3)):
+            self.run_guard(data(a), data(bad), 2)
+        legacy = self.run_guard(data(case()), data(case()), 0)["cases"][0]
+        self.assertNotIn("observed_throughput", legacy)
+
     def test_fast_median_does_not_hide_p99_regression(self):
         a = data(case(times=[10] * 100))
         b = data(case(times=[500] * 5 + [9] * 95))

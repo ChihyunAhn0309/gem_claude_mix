@@ -29,7 +29,12 @@ SOURCES = {"launcher": "실행기", "app": "앱", "test": "시험", "unknown": "
 WORKER_COUNTERS = ("input", "output", "cache_read", "cache_write")
 READ_ERRORS = (OSError, KeyError, ValueError, TypeError, AttributeError, RecursionError, OverflowError)
 STATUSES = {"ok": "정상", "failed": "실패", "partial": "부분 실패", "started": "종료 미확인",
-            "effort_unavailable": "사전 중단", "codex_not_ready": "사전 중단", "plus_exhausted": "사전 중단"}
+            "effort_unavailable": "사전 중단", "codex_not_ready": "사전 중단", "plus_exhausted": "사전 중단",
+            "codex_exhausted":"사전 중단", "account_unavailable":"사전 중단"}
+
+
+FAILURE_CODES=frozenset(("missing_model","model_changed","tool_scope","invalid_stream","tool_failed",
+                         "permission","cli_exit","missing_completion","cli_error","timeout","quota","auth"))
 
 
 def _root():
@@ -51,10 +56,11 @@ def _validate(row):
     if (not isinstance(row, dict) or type(row["level"]) is not int or not 1 <= row["level"] <= 6
             or row["gemini_model"] not in MODELS or type(row["resumed"]) is not bool
             or type(row.get("theory", False)) is not bool
-            or row.get("study_arm") not in (None,"A","B")
+            or row.get("study_arm") not in (None,"A","B","P")
             or row.get("accounts", "unknown") not in ACCOUNTS
             or row.get("opus", "unknown") not in OPUS
             or row.get("outcome", "unknown") not in OUTCOMES
+            or "failure" in row and row["failure"] not in FAILURE_CODES
             or type(row["panel"]) is not bool or not isinstance(row["usage"], dict)
             or any(v is not None and v not in EFFORTS for v in (row["analyst"], row["critic"]))):
         raise ValueError("invalid dimensions")
@@ -91,7 +97,7 @@ def turn_usage(current, *, resumed=False, previous=None):
 
 
 def record(batch: str, plan: dict, usage: dict | None, *, resumed: bool = False,
-           theory: bool = False, outcome: str = "unknown") -> dict:
+           theory: bool = False, outcome: str = "unknown", failure=None) -> dict:
     """Store only per-turn counters. Use turn_usage() on raw CLI results first."""
     try:
         if (not isinstance(batch, str) or not re.fullmatch(bridge.BATCH, batch)
@@ -103,6 +109,8 @@ def record(batch: str, plan: dict, usage: dict | None, *, resumed: bool = False,
                "accounts": plan.get("accounts", "unknown"), "opus": plan.get("opus", "unknown"),
                "outcome": outcome,
                "resumed": resumed, "theory": theory, "usage": {k: (usage or {}).get(k) for k in COUNTERS}}
+        if isinstance(failure,str) and failure in FAILURE_CODES:
+            row["failure"]=failure
         if plan.get("study_arm"):
             row["study_arm"]=plan["study_arm"]
         for role in ("analyst", "critic"):
@@ -204,7 +212,7 @@ def _workers(data):
     """Validate before grouping. A model, role or status from disk is never free-form output."""
     workers = data.get("workers")
     if workers == [] and _number(data.get("worker_calls")) == 0 and data.get("status") in (
-            "effort_unavailable", "codex_not_ready", "plus_exhausted"):
+            "effort_unavailable", "codex_not_ready", "plus_exhausted", "codex_exhausted", "account_unavailable"):
         return []
     if workers is None and data.get("status") == "started":
         return []
@@ -245,6 +253,10 @@ def _workers(data):
 def _assignment(data, workers):
     """Use dispatched jobs, including unsuccessful ones, instead of Claude plan labels."""
     if not workers:
+        if data.get("status") == "codex_exhausted":
+            return "Codex 잔량 소진 · 작업자 호출 없음"
+        if data.get("status") == "account_unavailable":
+            return "Claude 준비 실패 · 작업자 호출 없음"
         if data.get("status") == "plus_exhausted":
             return "ChatGPT Plus 잔량 소진 · 작업자 호출 없음"
         if data.get("status") == "codex_not_ready":
@@ -261,6 +273,8 @@ def _assignment(data, workers):
     lead = next((w for w in workers if w["role"] in ("analyst", "builder", "optimizer")), None)
     label = "검토만" if lead is None else ("주 담당 Astra" if lead is gpt else "주 담당 Claude " + lead["account"])
     if not gpt:
+        if "skipped_astra" in data:
+            return label + " · 선택 검산 생략"
         return label + (" · GPT 기록 누락" if "astra" in data or data.get("primary") == "astra" else "")
     mode = "peer" if gpt["role"] == "peer" else "primary"
     label += (" · GPT 보조 검산 " if mode == "peer" else " · GPT 주 연구 ") + gpt["effort"]

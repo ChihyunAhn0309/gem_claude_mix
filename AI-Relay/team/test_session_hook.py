@@ -105,7 +105,8 @@ class SessionHookTests(unittest.TestCase):
         self.assertEqual(hook.handle(event("/roff", num=2)), {})
         self.assertEqual(hook.handle(event("계속")), {})
         self.assertEqual(hook.handle(tool("계속")), {})
-        self.assertEqual(self.state(), {})
+        self.assertEqual(hook.handle(tool("계속",{"action":"run"}))["decision"],"deny")
+        self.assertEqual(list(self.state().values()),[b"0"])
 
     def test_cross_chat_isolation(self):
         self.hint("/r2")
@@ -116,8 +117,9 @@ class SessionHookTests(unittest.TestCase):
         for cid, expected in ((ONE, 2), (TWO, 5), (ONE.upper(), 2)):
             self.assertEqual(hook.handle(tool("계속", chat=cid))["overwrite"]["level"], expected)
         self.hint("/roff", TWO)
-        self.assertEqual(list(self.state().values()), [b"2"])
+        self.assertCountEqual(self.state().values(), [b"2",b"0"])
         self.assertEqual(hook.handle(tool("계속", chat=TWO)), {})
+        self.assertEqual(hook.handle(tool("계속",{"action":"run"},chat=TWO))["decision"],"deny")
         self.assertIn("/r2", self.hint("계속"))
 
     def test_non_commands_never_start_a_chat_or_read_transcripts(self):
@@ -175,8 +177,11 @@ class SessionHookTests(unittest.TestCase):
                 "lead": "carbon", "opus": "mixed",
                 "jobs": [{"role": "analyst", "task": "합계", "context": "가상 예시"},
                          {"role": "critic", "task": "반례"}]}
-        changes = {"level": 4, "claude_effort": "xhigh"}
+        tag = hook.handle(tool("계속",args))["overwrite"]["turn_tag"]
+        self.assertRegex(tag,r"^[0-9a-f]{24}$")
+        changes = {"level": 4, "claude_effort": "xhigh", "turn_tag":tag}
         expected = dict(args, **changes)
+        self.assertTrue(hook.authorized_turn(expected))
         for name in (EAGER, "mcp_claude_relay_delegate"):
             call = tool("계속", args, name)
             original = deepcopy(call)
@@ -213,7 +218,7 @@ class SessionHookTests(unittest.TestCase):
     def test_bad_state_cannot_delegate_and_explicit_reset_recovers(self):
         self.hint("/r5")
         path, = self.folder.iterdir()
-        for bad in (b"", b"5\n", b"0", b"6", b"private-data"):
+        for bad in (b"", b"5\n", b"0\n", b"6", b"private-data"):
             path.write_bytes(bad)
             result = hook.handle(tool("계속"))
             self.assertEqual(result["decision"], "deny")

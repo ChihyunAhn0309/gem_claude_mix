@@ -219,7 +219,7 @@ class TestPeer(unittest.TestCase):
             rows[-2]["params"]["tokenUsage"]["total"]["debug"] = "private"
             item = self.execute(rows)
             self.assertEqual(item["status"], "quarantined")
-            self.assertEqual(item["quarantine_reason"],"oversize" if len(message)>24000 else "safety_filter")
+            self.assertEqual(item["quarantine_reason"],"oversize" if len(message)>24000 else "instruction_filter")
             self.assertNotIn("answer", item)
             self.assertNotIn("private", str(item))
             self.assertEqual(item["tokens"], dict(model=peer.MODEL, input=180,

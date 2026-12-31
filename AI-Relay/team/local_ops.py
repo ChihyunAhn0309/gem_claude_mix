@@ -211,7 +211,7 @@ def _run(op, plan):
                 return 0
         print("Claude 로그인 점검 · Gemini 로그인과 Claude 모델 접근 권한은 검사하지 않습니다.")
         selected = _check(plan["accounts"])
-        if plan["accounts"] == "dual":
+        if plan["accounts"] == "dual" and not plan.get("no_codex"):
             _codex_status(usage=op in ("full", "usage"))
         if op in ("full", "usage"):
             return 0 if _usage(selected) else 1

@@ -62,7 +62,10 @@ class CompactResponse(unittest.TestCase):
     def send(self, record):
         original = deepcopy(record)
         with patch.object(bridge, "delegate", return_value=record):
-            text, error = mcp_text({"action": "run", "batch": record.get("batch")})
+            args={"action": "run", "batch": record.get("batch")}
+            if not os.environ.get("AI_RELAY_BATCH"):
+                args["turn_tag"]="a"*24  # Delegate is mocked. Real tag verification is tested separately.
+            text, error = mcp_text(args)
         self.assertEqual(record, original)
         parsed = json.loads(text)
         self.assertEqual(text, json.dumps(parsed, ensure_ascii=False, separators=(",", ":")))

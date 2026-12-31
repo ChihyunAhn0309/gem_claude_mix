@@ -41,6 +41,7 @@ def read_turn(raw: bytes, model: str, allow_tools=False, *, agent=None, delegate
     family = re.sub(r"-(?:low|medium|high|xhigh)$", "", model)
     conversation = seen = end = None
     calls, completed = set(), 0
+    failed_tool = False
     for line in raw.splitlines():
         if not line.strip():
             continue
@@ -74,6 +75,12 @@ def read_turn(raw: bytes, model: str, allow_tools=False, *, agent=None, delegate
             tool_step = (re.search(r"tool|subagent|run_command", step_type, re.I)
                          or step.get("tool_name") or step.get("tool_info") is not None
                          or step.get("subagent_info") is not None)
+            if tool_step:
+                info=step.get("tool_info")
+                if (step.get("state") in ("ERROR","FAILED","CANCELLED","CANCELED","DENIED")
+                        or step.get("error") or isinstance(info,dict) and (info.get("error")
+                        or info.get("exit_code",0) != 0)):
+                    failed_tool=True
             if not allow_tools and tool_step:
                 raise ValueError("unexpected_tool")
             if delegate_batch and tool_step:
@@ -111,6 +118,8 @@ def read_turn(raw: bytes, model: str, allow_tools=False, *, agent=None, delegate
         raise ValueError("bad_gemini_stream")
     if delegate_batch and (len(calls) != 1 or completed != 1):
         raise ValueError("unexpected_tool")
+    if failed_tool:
+        end=dict(end, tool_failed=True)
     return end, seen
 
 
@@ -177,7 +186,7 @@ def run_peer(task: str, model: str, timeout: int = 1200) -> dict:
             result["status"] = "empty_response"
         elif len(answer) > 24000:
             result["status"] = "oversize_not_forwarded"
-        elif bridge.UNTRUSTED.search(answer) or bridge.SECRET.search(answer) or bridge.PRIVATE_DETAIL.search(answer):
+        elif bridge.response_checks.classify(answer):
             result["status"] = "quarantined"
         else:
             result.update(status="ok", answer=answer)

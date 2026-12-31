@@ -22,13 +22,14 @@ def run(args, plan, folder, interactive, launch_fn):
     mode = args.thread
     task = (args.task or "").strip()
     expected = None
+    expected_revision = None
     try:
         while task:
             if bridge.SECRET.search(task):
                 print("인증 정보로 보이는 문자열이 있어 중지했습니다. 민감한 값을 제거하세요.")
                 return 2
             if expected is not None:
-                local = local_ops.route(task, plan)
+                local = local_ops.route(task, dict(plan,no_codex=True) if getattr(args,"no_codex",False) else plan)
                 if local is not None:
                     if local:
                         return local
@@ -40,7 +41,8 @@ def run(args, plan, folder, interactive, launch_fn):
                 return 2
             original = folder.stat()
             try:
-                handle = continuity.begin(folder, plan, mode, expected=expected)
+                handle = continuity.begin(folder, plan, mode, expected=expected,
+                                          expected_revision=expected_revision)
             except ValueError as exc:
                 print(str(exc))
                 return 2
@@ -49,18 +51,20 @@ def run(args, plan, folder, interactive, launch_fn):
                 if not os.path.samestat(original, target.stat()):
                     print("작업 폴더가 바뀌어 대화를 중지했습니다.")
                     return 2
-                code = launch_fn(task, plan, target, args.protect, thread=handle)
+                research = {"research_id": args.research_id} if getattr(args, "research_id", None) is not None else {}
+                code = launch_fn(task, plan, target, args.protect, thread=handle, **research)
                 if code:
                     return code
-                if not handle.committed:
+                if not handle.committed or not handle.committed_revision:
                     print("성공한 대화 기록을 확인하지 못했습니다. 재개를 중지합니다.")
                     return 3
                 expected = handle.committed
+                expected_revision = handle.committed_revision
 
             if not interactive:
                 return 0
             # The workspace is unlocked during input. The next begin checks
-            # expected under lock before consuming the workspace's pointer.
+            # both the conversation and its last verified turn under lock.
             mode = "resume"
             task = _next()
         return 0

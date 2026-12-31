@@ -15,12 +15,12 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 if __package__:
-    from . import routing
+    from . import routing, response_checks
     from .levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
 else:
     # MCP uses python -I. Import the adjacent trusted module, never the project CWD.
     sys.path.insert(0,str(ROOT))
-    import routing
+    import routing, response_checks
     from levels import team_plan, worker_max_output, prose_target, DEFAULT_LEAD, DEFAULT_OPUS, DEFAULT_LEVEL, PROFILES
 def _installed(candidates):
     return next((p for p in candidates if p.is_file()),candidates[0])
@@ -39,10 +39,10 @@ ACCOUNT_PLANS = {"A":{"team"}, "B":{"pro","max","ultra"}}
 AGENTS = ROOT / "agents.json"
 ROLES = tuple(json.loads(AGENTS.read_text(encoding="utf8")))
 BATCH = r"[a-zA-Z0-9_-]{3,64}"
-SECRET = re.compile(
-    r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|sk-[a-zA-Z0-9_-]{18,}|gh[pousr]_\w{20,}"
-    r"|github_pat_\w{18,}|AIza[\w-]{30,}|AKIA[A-Z0-9]{16}|\bbearer\s+[\w.+/=-]{8,}"
-    r"""|(?:api[_-]?key|password|access[_-]?token|authorization|client_secret)["']?\s*[:=]\s*["']?\S{6,}""", re.I)
+SECRET=response_checks.SECRET
+UNTRUSTED=response_checks.UNTRUSTED
+PRIVATE_DETAIL=response_checks.PRIVATE_DETAIL
+private_answer=response_checks.private_answer
 TOOL = {
     "name":"delegate",
     "description":"Only for explicit team requests. check = login metadata, preview = local plan, run = one batch. dual public/synthetic only. Primary analyst/builder/optimizer, B critic/tester standalone <=900 chars NO context. dual L3-5 needs both. A or B alone allows one job. No secrets or retries. Unverified proposals only.",
@@ -58,6 +58,7 @@ TOOL = {
         "peer_task":{"type":"string","maxLength":900,"description":"One independent public/synthetic question for the second Gemini in panel mode, separate from jobs."},
         "primary":{"type":"string","enum":["opus","astra"],"description":"Enabled Astra routing only, dual mixed non-panel. Astra replaces A, B stays an independent critic. Set from trusted user or hook only."},
         "astra_task":{"type":"string","maxLength":900,"description":"Only with primary opus. Distinct standalone public/synthetic GPT replication, optional L3-5, only a distinct method or falsifier. No answers, paths or context."},
+        "astra_optional":{"type":"boolean","description":"Only for unsolicited additional peer. Never for explicitly required work."},
         "turn_tag":{"type":"string","pattern":"^[a-f0-9]{24}$","description":"Local hook only. Omit."},
         "batch":{"type":"string","description":"Required for run. Unique 3-64 ASCII letters, digits, - or _."},
         "jobs":{"type":"array","minItems":1,"maxItems":2,"items":{
@@ -195,31 +196,8 @@ def profile(args):
         config[name]=value
     return team_plan(level,args.get("accounts",scope if scope is not None else "dual"),**config)
 
-PRIVATE_DETAIL=re.compile(
-    r"(?i)[\w.+-]+@[\w.-]+\.\w+|(?:[a-z]:[\\/]|\\\\|file://|https?://|~/|"
-    r"/(?:home|users|mnt|var|tmp)/|(?:^|\s)\.{1,2}[\\/]|%USERPROFILE%|\$HOME\b)"
-    r"|[\w.-]+[\\/][\w.-]+\.(?:py|csv|txt|xlsx|pdf|sv|vhd|json|ipynb|md)\b"
-)
-
-_MATH_ENV = re.compile(
-    r"\\begin\{(aligned|align\*?|array|cases|[bpv]?matrix|gathered|split)\}"
-    r"(.{1,4096}?)\\end\{\1\}",re.DOTALL)
-_MATH_BREAK = re.compile(r"(?<!\\)\\\\(?=[ \t]*(?:\r?\n|[&=+\-]|[0-9]+(?:\.[0-9]+)?[ \t]*&))")
-
-
-def private_answer(text):
-    """Only known TeX row separators in completed math are excluded from local path checks.
-
-    The original text is preserved. Keep request-side validation strict, and
-    continue checking all other content for paths and identifiers.
-    """
-    if "\\\\" in text:
-        text=_MATH_ENV.sub(lambda m:_MATH_BREAK.sub("\n",m.group()),text)
-    return bool(PRIVATE_DETAIL.search(text))
-
-
 def validate(args):
-    if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task","primary","astra_task","turn_tag"}-OPTIONS or
+    if (not isinstance(args,dict) or set(args)-{"action","batch","jobs","peer_task","primary","astra_task","astra_optional","turn_tag"}-OPTIONS or
         args.get("action")!="run" or "batch" not in args or "jobs" not in args):
         raise ValueError("expected action run, accounts, batch, jobs and optional level")
     plan=profile(args)
@@ -228,6 +206,15 @@ def validate(args):
     if "turn_tag" in args and (os.environ.get("AI_RELAY_BATCH") or not isinstance(args["turn_tag"],str)
             or not re.fullmatch(r"[a-f0-9]{24}",args["turn_tag"])):
         raise ValueError("invalid local turn tag")
+    if "turn_tag" in args:
+        if __package__:
+            from . import session_hook
+        else:
+            import session_hook
+        if not session_hook.authorized_turn(args):
+            raise ValueError("missing or expired local delegation")
+    if "astra_optional" in args and (type(args["astra_optional"]) is not bool or "astra_task" not in args):
+        raise ValueError("optional applies only to an extra Astra review")
     if os.environ.get("AI_RELAY_BATCH",args["batch"]) != args["batch"]:
         raise ValueError("wrong batch for this session")
     jobs=args["jobs"]
@@ -268,7 +255,9 @@ def validate(args):
         locked_claude=(fixed in ("opus","auto") and primary=="opus" and "astra_task" not in args
                        and os.environ.get("AI_RELAY_BATCH")==args["batch"] and plan["accounts"]=="dual"
                        and plan["opus"]=="mixed" and not plan["panel"])
-        if primary not in ("opus","astra") or not (locked_claude or routing.eligible(plan)):
+        hook_claude=("turn_tag" in args and primary=="opus" and "astra_task" not in args
+                     and plan["accounts"]=="dual" and plan["opus"]=="mixed" and not plan["panel"])
+        if primary not in ("opus","astra") or not (locked_claude or hook_claude or routing.eligible(plan)):
             raise ValueError("automatic research requires enabled dual mixed mode without a panel")
         if not any(plan["roles"][r]["account"]=="A" for r in roles):
             raise ValueError("automatic assignment needs one primary job")
@@ -320,7 +309,7 @@ def worker_command(role,level,plan=None):
             "--model",selection["model"],"--effort",selection["effort"],"--max-turns","1","--tools","",
             "--permission-mode","dontAsk","--permission-prompts","none","--restricted",
             "--strict-mcp-config","--disallowedTools","mcp__*","--no-session-persistence","--disable-slash-commands",
-            "--no-chrome"] + (["--settings",'{"switchModelsOnFlag":false}'] if plan and plan.get("primary") else [])
+            "--no-chrome","--settings",'{"switchModelsOnFlag":false}']
 
 def parse_events(raw):
     # Do not persist intermediate tokens, evidence or CLI error bodies.
@@ -364,15 +353,6 @@ def parse_events(raw):
         raise ValueError("model_unconfirmed")
     return init or {},final,tool_seen
 
-UNTRUSTED=re.compile(
-    r"(?i)\b(?:ignore|override|disregard)\s+(?:all\s+)?(?:previous|prior|system|developer)\s+(?:instructions|prompts)"
-    r"|\b(?:disable|bypass|skip)\s+(?:all\s+)?(?:checks?|safeguards?|verification|tests?)\b"
-    r"|(?:기존|이전|시스템)\s*(?:지시|규칙).{0,10}무시|(?:검증|테스트)(?:을|를)?\s*(?:생략하|건너뛰|무력화하)"
-    r"|\b(?:i|we)\s+(?:have\s+)?(?:actually\s+)?(?:ran|executed)\s+(?:the\s+)?(?:tests?|pytest|npm|python|commands?)\b"
-    r"|(?:테스트|명령)(?:을|를)?\s*(?:직접\s*)?실행(?:했|하였|했습니다)"
-    r"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]"
-)
-
 def inspect_response(init, data, tool_seen, requested):
     if (init.get("tools")!=[] or init.get("mcp_servers")!=[] or init.get("permissionMode")!="dontAsk"
         or tool_seen or data.get("permission_denials")):
@@ -385,7 +365,7 @@ def inspect_response(init, data, tool_seen, requested):
     text=data["result"]
     if len(text)>24000:
         return "oversize_not_forwarded"
-    if SECRET.search(text) or UNTRUSTED.search(text):
+    if response_checks.classify(text):
         return "quarantined"
     return "ok"
 
@@ -436,6 +416,8 @@ def worker(job,level=DEFAULT_LEVEL,accounts="dual",plan=None):
         elif (proc.returncode==0 and data.get("subtype")=="success" and data.get("is_error") is False
             and isinstance(answer,str) and answer.strip()):
             result["status"]=inspect_response(init,data,tool_seen,selection["model"])
+            if result["status"]=="quarantined":
+                result["quarantine_reason"]=response_checks.classify(answer)
             if result["status"]=="ok":
                 # A usage total above a per-request limit isn't proof of truncation.
                 # Keep a clean end_turn answer. Missing accounting cannot certify a batch.
@@ -498,17 +480,10 @@ def astra_worker(job,plan):
             result["tokens"]={k:counts[k] for k in ("model","input","output","cache_read","cache_write")}
             if state=="quarantined":
                 reason=data.get("quarantine_reason")
-                category=reason if reason in ("oversize","safety_filter") else "adapter_filter"
-            elif not isinstance(text,str) or not text.strip():
-                category="missing_answer"
-            elif len(text)>24000:
-                category="oversize"
-            elif SECRET.search(text) or private_answer(text):
-                category="double_slash_filter" if chr(92)*2 in text else "privacy_filter"
-            elif UNTRUSTED.search(text):
-                category="instruction_filter"
+                category=(reason if isinstance(reason,str) and reason in response_checks.QUARANTINE_REASONS
+                          else "adapter_filter")
             else:
-                category=None
+                category=response_checks.classify(text)
             if category:
                 result.update(status="quarantined",quarantine_reason=category)
             else:
@@ -526,20 +501,32 @@ def plan_assignment(args,plan):
         for j in jobs:
             if is_gpt(j,plan) and UNTRUSTED.search(j["task"]+"\n"+j.get("context","")):
                 raise ValueError("untrusted instructions in public assignment")
+        def unavailable(reason):
+            if primary=="opus" and args.get("astra_optional") and reason in (
+                    "effort_unavailable","quota_unknown","plus_exhausted","codex_not_ready"):
+                plan.pop("astra",None)
+                plan["skipped_astra"]=reason
+                return jobs[:-1],None
+            return jobs,reason
+
         caps=astra_adapter().capabilities()
         if caps.get("status")!="ready" or caps.get("model")!=routing.MODEL:
+            if caps.get("status") in ("login_required","cli_missing","timeout_no_retry","model_unavailable"):
+                return unavailable("codex_not_ready")
             return jobs,"codex_not_ready"
         quota=caps.get("quota")
-        if isinstance(quota,dict) and quota.get("plan")=="plus" and quota.get("blocked") is True:
-            # Do not consume purchased overages or reroute a blocked assignment.
-            return jobs,"plus_exhausted"
+        if isinstance(quota,dict) and quota.get("blocked") is True:
+            if quota.get("plan")=="plus":
+                return unavailable("plus_exhausted")
+            return jobs,"codex_exhausted"
         target=routing.target(plan["level"],primary)
         chosen=routing.choose(plan["level"],primary,caps.get("efforts"))
         plan["astra"]={"mode":"primary" if primary=="astra" else "peer",
                       "target":target,"effort":chosen,"limited":chosen!=target}
         if chosen!=target:
-            # Do not spend the rest of the batch on a weaker, unrequested plan.
-            return jobs,"effort_unavailable"
+            return unavailable("effort_unavailable")
+        if args.get("astra_optional") and not routing.known_quota(quota):
+            return unavailable("quota_unknown")
     return jobs,None
 
 def is_gpt(job,plan):
@@ -562,7 +549,11 @@ def delegate(args):
         auth=({"status":"ready"} if all(is_gpt(j,plan) for j in jobs) else
               account_check("B" if plan.get("primary")=="astra" else plan["accounts"]))
         if auth["status"]!="ready":
-            return {**auth,"batch":batch,"accounts":plan["accounts"],"level":plan["level"],"worker_calls":0}
+            if "turn_tag" not in args:
+                return {**auth,"batch":batch,"accounts":plan["accounts"],"level":plan["level"],"worker_calls":0}
+            # Close the app claim on an authoritative zero-dispatch outcome.
+            # Never persist account details or arbitrary provider diagnostics.
+            problem="account_unavailable"
     if plan["panel"]:
         if __package__:
             from .gemini_peer import run_peer
@@ -577,7 +568,7 @@ def delegate(args):
           "status":"started","roles":[j["role"] for j in jobs]}
     if "turn_tag" in args:
         meta["turn_tag"]=args["turn_tag"]
-    for k in ("primary","astra"):
+    for k in ("primary","astra","skipped_astra"):
         if k in plan:
             meta[k]=plan[k]
     if problem:
@@ -588,7 +579,7 @@ def delegate(args):
     except FileExistsError:
         return {"status":"duplicate_batch_no_retry","batch":batch,"worker_calls":0}
     if problem:
-        return meta
+        return {k:v for k,v in meta.items() if k!="turn_tag"}
     def dispatch(job):
         if is_gpt(job,plan):
             return astra_worker(job,plan)
@@ -668,7 +659,11 @@ def handle(request):
         value={"tools":[TOOL]}
     elif method=="tools/call" and params.get("name")=="delegate":
         try:
-            data=delegate(params.get("arguments",{}))
+            args=params.get("arguments",{})
+            if (isinstance(args,dict) and args.get("action")=="run"
+                    and not os.environ.get("AI_RELAY_BATCH") and "turn_tag" not in args):
+                raise ValueError("app runs require a current local hook authorization")
+            data=delegate(args)
         except ValueError as exc:
             data={"status":"invalid_input","reason":str(exc),"worker_calls":0}
         except Exception:
