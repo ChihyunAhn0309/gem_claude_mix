@@ -151,7 +151,7 @@ def run_peer(task: str, model: str, timeout: int = 1200) -> dict:
         if not valid_model or type(timeout) is not int or timeout < 1:
             return result
         if (not isinstance(task, str) or not task.strip() or len(task) > 900
-                or bridge.SECRET.search(task) or bridge.PRIVATE_DETAIL.search(task)
+                or bridge.sensitive_reason(task)
                 or bridge.UNTRUSTED.search(task)):
             return result
         if not bridge.AGY.is_file():

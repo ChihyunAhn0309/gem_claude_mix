@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZipFile, BadZipFile
 
 ROOT = Path(__file__).resolve().parent
@@ -17,11 +18,31 @@ sys.path.insert(0, str(ROOT))
 from command_paths import install_commands, _wrapper
 
 # The portable four-file release used a ZIP. GitHub exposes its individual sources.
-DIGEST = "1c2aea692b5bbc2095df05b66046c452d20bb9f971d27cfa21b2b388dfc0881d"
+DIGEST = "1c2eedea381ccf2348eddf5ff0d3da41f337d133ae4e1aa01e8ee1965663900d"
 ARCHIVE = ROOT / "AI-Relay.zip"
 # 310a513 may have deployed the entire tree before registration encountered
-# an empty settings file. Only this exact installer may be upgraded in place.
+# an empty settings file. Keep its installer digest alongside the b091d5b files.
 PREVIOUS_INSTALLER_SHA256 = "fed04ed87123d039c473c77980c31f4b624a8adee3b24ee6cfedd8983f8d7b40"
+
+
+# Pin only files changed since b091d5b. Do not replace local edits.
+PREVIOUS_FILES = {
+    "AI-Relay/ANTIGRAVITY.md": "1102979fd31428a9d064481c14d7968bfcc57ef10827784393fd1b15a26c6d55",
+    "AI-Relay/GUIDE.html": "30b263336013e155e323074cacecfc579bde59d7ce885d7982e9d2121111d08d",
+    "AI-Relay/install_relay.py": "d31fe8c8866cfd4864aefead3ff153717145598c6ce5d3524d0f264eaed6489f",
+    "AI-Relay/team/SKILL.md": "58560ce6ac69eb18d0eb1e1781c3a47bf3a43e8725f25a3a3a240832e12f36d8",
+    "AI-Relay/team/bridge.py": "9bbed74b19dfb67e07684a114e0c145dafe8fa35ad0730ee616b9616ff54822f",
+    "AI-Relay/team/codex_peer.py": "8d58ee9f28f852c59928427036a94a3592b872d272b343f610dc0cc11a629812",
+    "AI-Relay/team/gemini_peer.py": "d2c4d59e12d1f22b70001d761cb61959a9ca053a20f79937ec074c4697b5fa78",
+    "AI-Relay/team/launch.py": "9992c5a228802bf3bf2082eb0e71a9f532c6cb3b1000102f0709c179f5b4d8a6",
+    "AI-Relay/team/live_study.py": "122a0313ca1324b3712c1f1d5eb417e23eaff11b27b8252033f68fcdebdc119c",
+    "AI-Relay/team/response_checks.py": "7f51ce50511a839508503a6dde3c6b7e91a87a7c1fa14e8663299810a49d5de0",
+    "AI-Relay/team/test_accounts.py": "195e5cc64f183979fc48c25645a88589de445363d1e57e72c07382b90d25b154",
+    "AI-Relay/team/test_gemini_peer.py": "e1d9ad9e5394d1503226a2897e4e6c9f2fd7a240a97589edf94cf67464854351",
+    "AI-Relay/team/test_response_checks.py": "73a35a628f3bd20a83ccbc6048070984efd1076bccbde2822d31c20d549c75e7",
+    "AI-Relay/team/test_routing.py": "a2fa7c4cbd5ce03c1589f169bfaddf5302de7772e778777aae1808ad0760b17c",
+    "AI-Relay/team/thread_runner.py": "e4b4494cfb2ecdb2f55d579f1c41115d6ef74176242beee973a8a753c70e7d21",
+}
 
 
 def source_archive():
@@ -64,10 +85,48 @@ def regular_path(path, *, directory):
     return True
 
 
+def replace_known_files(dest, upgrades):
+    """Stage replacements and roll back completed writes on an interrupted upgrade."""
+    def unchanged(path, expected):
+        for parent in path.parents:
+            if not regular_path(parent, directory=True):
+                return False
+            if parent == dest:
+                break
+        return regular_path(path, directory=False) and path.read_bytes() == expected
+
+    with tempfile.TemporaryDirectory(dir=dest, prefix=".relay-update-") as work:
+        pending = []
+        for index, (path, old, new) in enumerate(upgrades):
+            if not unchanged(path, old):
+                raise ValueError("배포 파일이 설치 중 변경돼 중지했습니다.")
+            before = Path(work) / f"{index}.old"
+            after = Path(work) / f"{index}.new"
+            before.write_bytes(old)
+            after.write_bytes(new)
+            if os.name != "nt":
+                mode = path.stat().st_mode & 0o777
+                before.chmod(mode)
+                after.chmod(mode)
+            pending.append((path, old, new, before, after))
+        applied = []
+        try:
+            for path, old, new, before, after in pending:
+                if not unchanged(path, old):
+                    raise ValueError("배포 파일이 설치 중 변경돼 중지했습니다.")
+                os.replace(after, path)
+                applied.append((path, new, before))
+        except (OSError, ValueError, KeyboardInterrupt):
+            for path, new, before in reversed(applied):
+                if unchanged(path, new):
+                    os.replace(before, path)
+            raise
+
+
 def deploy(archive, dest):
     # Check the whole installation before touching even a known older file.
     if regular_path(dest, directory=True):
-        upgrade = None
+        upgrades = []
         for entry in archive.infolist():
             path = dest.parent / entry.filename
             for parent in path.parents:
@@ -78,32 +137,34 @@ def deploy(archive, dest):
             expected = archive.read(entry)
             if installed == expected:
                 continue
-            if (entry.filename == "AI-Relay/install_relay.py" and installed is not None
-                    and hashlib.sha256(installed).hexdigest() == PREVIOUS_INSTALLER_SHA256):
-                upgrade = (path, installed, expected)
-                continue
+            if installed is not None:
+                digest = hashlib.sha256(installed).hexdigest()
+                if (digest == PREVIOUS_FILES.get(entry.filename)
+                        or (entry.filename == "AI-Relay/install_relay.py" and digest == PREVIOUS_INSTALLER_SHA256)):
+                    upgrades.append((path, installed, expected))
+                    continue
             raise ValueError(f"기존 설치본과 달라 덮어쓰지 않았습니다. {path}")
-        if upgrade:
-            path, old, new = upgrade
-            with tempfile.TemporaryDirectory(dir=dest, prefix=".relay-update-") as work:
-                pending = Path(work) / path.name
-                pending.write_bytes(new)
-                if not (regular_path(dest, directory=True) and regular_path(path, directory=False)
-                        and path.read_bytes() == old):
-                    raise ValueError("등록기가 설치 중 변경돼 중지했습니다.")
-                if os.name != "nt":
-                    pending.chmod(path.stat().st_mode & 0o777)
-                os.replace(pending, path)
-            print("기존 310a513 등록기를 갱신했습니다. 나머지 배포 파일은 그대로 유지합니다.")
+        if upgrades:
+            replace_known_files(dest, upgrades)
+            print(f"확인된 이전 배포 파일 {len(upgrades)}개를 갱신했습니다.")
             return
         print("기존 배포 파일이 모두 일치합니다. 등록 상태를 다시 확인합니다.")
         return
     dest.parent.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".relay-stage-") as stage:
         archive.extractall(stage)
-        if regular_path(dest, directory=True):
-            raise ValueError("설치 중 대상 폴더가 생겨 중지했습니다.")
-        (Path(stage) / "AI-Relay").rename(dest)
+        # On Windows a just-extracted file can briefly be held open.
+        for delay in (0, 0.05, 0.15, 0.35, 0.75):
+            if delay:
+                time.sleep(delay)
+            if regular_path(dest, directory=True):
+                raise ValueError("설치 중 대상 폴더가 생겨 중지했습니다.")
+            try:
+                (Path(stage) / "AI-Relay").rename(dest)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32) or delay == 0.75:
+                    raise
     print("압축 해제 완료", dest)
 
 

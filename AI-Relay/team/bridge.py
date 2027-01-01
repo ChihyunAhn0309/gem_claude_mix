@@ -43,9 +43,8 @@ ROLES = tuple(json.loads(AGENTS.read_text(encoding="utf8")))
 BATCH = r"[a-zA-Z0-9_-]{3,64}"
 SKIP_REASONS = frozenset(("effort_unavailable","quota_unknown","plus_exhausted","codex_exhausted","codex_not_ready"))
 SUSPECTED_TRUNCATION = ("truncated_suspected","reported_above_request_limit_and_truncated")
-SECRET=response_checks.SECRET
+sensitive_reason=response_checks.sensitive_reason
 UNTRUSTED=response_checks.UNTRUSTED
-PRIVATE_DETAIL=response_checks.PRIVATE_DETAIL
 private_answer=response_checks.private_answer
 TOOL = {
     "name":"delegate",
@@ -61,7 +60,7 @@ TOOL = {
         "panel":{"type":"boolean","description":"Extra Gemini reviewer only in dual L4 or L5 when requested, requires peer_task for run."},
         "peer_task":{"type":"string","maxLength":900,"description":"One independent public/synthetic question for the second Gemini in panel mode, separate from jobs."},
         "primary":{"type":"string","enum":["opus","astra"],"description":"Enabled Astra routing only, dual mixed non-panel. Astra replaces A, B stays an independent critic. Set from trusted user or hook only."},
-        "astra_task":{"type":"string","maxLength":900,"description":"Only with primary opus. Distinct standalone public/synthetic GPT replication, optional L3-5, only a distinct method or falsifier. No answers, paths or context."},
+        "astra_task":{"type":"string","maxLength":900,"description":"Only with primary opus. Distinct standalone public/synthetic GPT replication, optional L3-5, only a distinct method or falsifier. No answers or context."},
         "astra_optional":{"type":"boolean","description":"Only for unsolicited additional peer. Never for explicitly required work."},
         "turn_tag":{"type":"string","pattern":"^[a-f0-9]{24}$","description":"Local hook only. Omit."},
         "batch":{"type":"string","description":"Required for run. Unique 3-64 ASCII letters, digits, - or _."},
@@ -246,11 +245,13 @@ def validate(args):
             # Field boundaries cannot turn a credential into surrounding prose.
             # Retain the joined scan for a key and value split across fields.
             excerpt=task+"\n"+ctx
-            if SECRET.search(task) or ctx and (SECRET.search(ctx) or SECRET.search(excerpt)):
-                raise ValueError("possible credential in excerpt")
+            for part in ((task, ctx, excerpt) if ctx else (task,)):
+                reason = sensitive_reason(part)
+                if reason == "secret_filter":
+                    raise ValueError("possible credential in excerpt")
+                if reason:
+                    raise ValueError("remove personal email or account details from excerpt")
             if plan["accounts"]=="dual":
-                if PRIVATE_DETAIL.search(excerpt):
-                    raise ValueError("remove identifying paths or addresses from dual work")
                 if plan["roles"][job["role"]]["account"]=="B" and (ctx or len(task)>900):
                     raise ValueError("dual reviewer needs a short standalone task without evidence context")
             total+=len(task)+len(ctx)
@@ -278,7 +279,7 @@ def validate(args):
             if "astra_task" in args:
                 task=args["astra_task"]
                 if (primary!="opus" or plan["level"]<3 or not isinstance(task,str) or not task.strip()
-                        or len(task)>900 or SECRET.search(task) or PRIVATE_DETAIL.search(task)
+                        or len(task)>900 or sensitive_reason(task)
                         or any(routing.duplicate_task(task,j["task"]) for j in jobs)):
                     raise ValueError("expected distinct public astra_task in Opus L3-5 only")
                 total+=len(task)
@@ -292,7 +293,7 @@ def validate(args):
         if plan["panel"]:
             peer=args.get("peer_task")
             if (not isinstance(peer,str) or not peer.strip() or len(peer)>900 or
-                any(peer.strip()==j["task"].strip() for j in jobs) or SECRET.search(peer) or PRIVATE_DETAIL.search(peer)):
+                any(peer.strip()==j["task"].strip() for j in jobs) or sensitive_reason(peer)):
                 raise ValueError("panel needs one distinct public or synthetic peer_task of at most 900 characters")
             total+=len(peer)
         elif "peer_task" in args:

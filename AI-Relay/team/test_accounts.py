@@ -102,7 +102,7 @@ class AccountTest(unittest.TestCase):
         for req in (dict(self.dual,accounts="B"),dict(self.dual,accounts="A"),
                     dict(request(job()),level=3),request(job(),job("analyst","review")),
                     request(job("tester"),job("critic","find a problem")),
-                    request(job(task="me@example.invalid")),request(job(task=r"C:\Data\secret.txt")),
+                    request(job(task="me@example.invalid")),request(job(task=r"C:\Data\log.txt username=demo")),
                     request(dict(job("tester"),context="unpublished measurements")),
                     request(dict(job(),account="B")),request(job("critic","z"*901))):
             self.assertRaises(ValueError,b.delegate,req)

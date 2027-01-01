@@ -138,6 +138,44 @@ class Bootstrap(unittest.TestCase):
             if not WIN:
                 self.assertEqual(installer.stat().st_mode & 0o777, 0o750)
 
+    def test_multi_file_update_rolls_back_and_retries(self):
+        names = ("AI-Relay/install_relay.py", "AI-Relay/team/bridge.py")
+        old = {name: name.encode() for name in names}
+        pins = {name: hashlib.sha256(raw).hexdigest() for name, raw in old.items()}
+        replace = os.replace
+
+        def interrupt(src, dest):
+            if dest.name == "bridge.py":
+                raise OSError("simulated interruption")
+            replace(src, dest)
+
+        with (setup.source_archive() as archive, patch.object(setup, "PREVIOUS_FILES", pins),
+              patch("builtins.print")):
+            archive.extractall(self.work.parent)
+            for name in names:
+                (self.work.parent/name).write_bytes(old[name])
+            with patch.object(setup.os, "replace", side_effect=interrupt), self.assertRaises(OSError):
+                setup.deploy(archive, self.work)
+            for name in names:
+                self.assertEqual((self.work.parent/name).read_bytes(), old[name])
+            setup.deploy(archive, self.work)
+            for name in names:
+                self.assertEqual((self.work.parent/name).read_bytes(), archive.read(name))
+
+    def test_transient_windows_lock_rechecks_destination(self):
+        lock = PermissionError("simulated lock")
+        lock.winerror = 5
+
+        def create_conflict(_):
+            self.work.mkdir()
+            (self.work/"personal").write_bytes(b"keep")
+
+        with (setup.source_archive() as archive, patch.object(Path, "rename", side_effect=lock) as rename,
+              patch.object(setup.time, "sleep", side_effect=create_conflict), self.assertRaises(ValueError)):
+            setup.deploy(archive, self.work)
+        rename.assert_called_once()
+        self.assertEqual((self.work/"personal").read_bytes(), b"keep")
+
     def test_commands_only_and_foreign_environment(self):
         self.env["CLAUDE_CONFIG_DIR"]="alternate"
         self.call("--commands-only","--no-path",rc=2)

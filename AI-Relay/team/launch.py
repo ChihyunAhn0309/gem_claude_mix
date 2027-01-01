@@ -176,7 +176,7 @@ def delegation_note(plan, route=None):
     routes = "" if route or plan["min_workers"] == 2 else "A analyst/builder/optimizer, B critic/tester. "
     return (f"{count}{routes}jobs에 계정 필드 금지. 모든 작업자에게 허용된 공개·가상 자료만 쓴다. "
             "B는 role과 독립 문제 task(900자 이내)만 받는다. 판정에 필요한 단위·분모·조건·허용오차를 포함하고 context 필드를 생략한다. "
-            "B에 파일·경로·계정명·이메일·사용자 정보·원자료·A의 답을 보내지 않는다. "
+            "공유 가능한 경로·URL·코드·로그는 텍스트로만 허용한다. 인증·계정 정보와 이메일은 제외한다. B에는 파일·원자료·A의 답을 보내지 않는다. "
             "안전한 분담이 불가능하면 위임을 멈추고 보고한다.\n")
 
 
@@ -191,7 +191,7 @@ def run_gemini(task, plan, folder, batch, settings, protected=(), *, thread=None
             "필요하면 같은 배치로 guard_files.py verify를 실행해 확인한다. "
             "검사 결과는 파일명 대신 1부터 시작하는 목록 번호만 보고한다.\n")
     peer_note=("추가 검산을 요청했다. 같은 delegate 호출에 panel=true를 넣고 jobs와 별개의 최상위 "
-               "peer_task에 900자 이내의 독립적 공개·가상 검산 문제를 준다. 작업자 답, 원본, 경로를 담지 않는다. "
+               "peer_task에 900자 이내의 독립적 공개·가상 검산 문제를 준다. 작업자 답과 원본을 담지 않는다. "
                if plan["panel"] else "추가 Gemini 호출은 하지 않는다. ")
     previous = thread.conversation if thread is not None else None
     fields = {"action":"run","batch":batch,**{k:plan[k] for k in
@@ -687,8 +687,8 @@ def main(argv=None):
         if not args.level or not args.task or not args.task.strip():
             print("수준과 작업을 모두 입력하세요.")
             return 2
-        if bridge.SECRET.search(args.task):
-            print("인증 정보로 보이는 문자열이 있어 중지했습니다. 민감한 값을 제거하세요.")
+        if bridge.sensitive_reason(args.task):
+            print("인증 정보나 이메일·계정 정보로 보이는 문자열이 있어 중지했습니다. 민감한 값을 제거하세요.")
             return 2
         raw_folder = os.path.expandvars((args.workspace or ".").strip().strip('"'))
         folder = Path(raw_folder).expanduser()

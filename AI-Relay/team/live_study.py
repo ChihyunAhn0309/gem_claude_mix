@@ -31,7 +31,12 @@ FAILURE_ORDER = ("quota", "auth", "timeout", "refusal", "tool", "model", "other"
 WORKER_COUNTS = ("input", "output", "cache_read", "cache_write")
 REFUSAL = re.compile(r"(?i)(?:cannot|can't|unable to) (?:assist|answer|comply|help|provide)|"
                      r"(?:도와드릴|답변할|응답할|수행할|제공할|처리할|응할)\s*수\s*없|거부합니다|한도\s*초과|quota exceeded")
-PRIVATE = re.compile(r"(?i)password|authorization|api[_ -]?key|access[_ -]?token|"
+# Blinded benchmark exports still exclude identifying paths and URLs.
+PRIVATE = re.compile(r"(?i)[a-z]:(?:/|\\(?!mathbb\{|Omega\b))|\\\\[\w.-]+\\|file://|https?://|~[\\/]|"
+                     r"""(?:^|[\s('"\x60])\.{1,2}[\\/]|(?:\.ssh|\.aws|\.gnupg|\.config)[\\/]|"""
+                     r"%(?:USERPROFILE|LOCALAPPDATA|APPDATA)%|\$HOME\b|"
+                     r"(?<![\w.-])[\w.-]+[\\/][\w.-]+\.(?:py|csv|txt|xlsx|pdf|sv|vhd|json|ipynb|md)\b|"
+                     r"password|authorization|api[_ -]?key|access[_ -]?token|"
                      r"(?:secret|token|비밀번호|인증키)\s*[:=]\s*\S+|"
                      r"(?<![\d.])(?:\+82[ .-]?1|01)[016789][ .-]?\d{3,4}[ .-]?\d{4}(?!\d)|"
                      r"(?:^|\s)/(?:[a-z0-9_.-]+/)+[a-z0-9_.-]+|"

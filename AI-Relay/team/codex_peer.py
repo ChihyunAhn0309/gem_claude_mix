@@ -33,9 +33,9 @@ INSTRUCTIONS = ("Give a concise, checkable answer with units, assumptions, limit
                 "falsifying test. For peer, recompute independently. For builder or optimizer, "
                 "provide a proposal, preserving all existing checks. For closed calculations lead with the result, "
                 "show the decisive equations and one independent check. Prefer one plain Unicode formula per line "
-                "for numerical work. No path labels or LaTeX line breaks. Aim for 180 words as peer or 300 as lead. "
+                "for numerical work. Aim for 180 words as peer or 300 as lead. "
                 "Expand for necessary proof, code or uncertainty. No recap.")
-UNSAFE = response_checks.UNSAFE
+
 _ENV = {"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOMEDRIVE", "HOMEPATH",
         "PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "PROGRAMFILES",
         "PROGRAMDATA", "TEMP", "TMP", "TMPDIR", "USER", "USERNAME", "USERDOMAIN", "LANG",
@@ -410,7 +410,8 @@ def run(job, effort, timeout):
                 or (role == "peer" and (len(task) > 900 or ctx))):
             return result
         # Keep the combined scan for assignments split across fields.
-        if UNSAFE.search(task) or ctx and (UNSAFE.search(ctx) or UNSAFE.search(task + "\n" + ctx)):
+        if any(response_checks.sensitive_reason(part) or response_checks.UNTRUSTED.search(part)
+               for part in ((task, ctx, task + "\n" + ctx) if ctx else (task,))):
             return result
         prompt = json.dumps({"role": role, "task": task, "context": ctx}, ensure_ascii=False)
         result.update(input_chars=len(prompt), context_chars=len(ctx))

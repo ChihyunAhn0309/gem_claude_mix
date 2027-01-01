@@ -1,10 +1,11 @@
 """Shared request checks and literal-only response quarantine reasons."""
 import re
+from urllib.parse import unquote
 
 
 QUARANTINE_REASONS = frozenset({
     "missing_answer", "oversize", "secret_filter", "privacy_filter",
-    "double_slash_filter", "instruction_filter",
+    "instruction_filter", "double_slash_filter",  # Accept historical receipts.
 })
 
 # Outgoing prose needs a preceding word and a complete sentence on that line.
@@ -19,16 +20,23 @@ _AUTH_EXPLANATION = rf"(?m-i:^{_AUTH_PROSE}\.?[ \t]*\r?$)"
 _AUTH_HEADER = r"""authorization["']?\s*[:=]"""
 _CREDENTIAL = (
     r"-----BEGIN .*PRIVATE KEY|sk-[\w-]{18,}|gh[pousr]_\w{20,}|github_pat_\w{18,}"
-    r"|AIza[\w-]{30,}|AKIA[A-Z0-9]{16}|bearer\s+[\w.+/=-]{8,}"
-    r"""|(?:api[_-]?key|password|secret|(?:access|refresh)[_-]?token)["']?\s*[:=]\s*\S""")
+    r"|AIza[\w-]{30,}|AKIA[A-Z0-9]{16}|bearer\s+[\w.+/=-]+"
+    r"|(?:^|[^\w])(?:token|auth[_-]?token|id[_-]?token|session[_-]?(?:id|token)|passwd|비밀번호|인증\s*토큰|API\s*키)"
+    r"""["']?\s*[:=]\s*\S"""
+    r"|(?:^|\s)--(?:api[-_]key|password|(?:access-|auth-)?token|client-secret)\s+\S"
+    r"|[?&#](?:key|auth|sig|signature|x-amz-signature|x-goog-signature|code|jwt|credential)=\S"
+    r"|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}://[^\s/@?#:]+:[^\s/@?#]*@"
+    r"|(?:^|\s)(?:cookie|set-cookie)\s*:\s*\S"
+    r"|eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}"
+    r"""|(?:api[ _-]?key|password|secret|(?:access|refresh|auth|github|gitlab|hf|api|oauth)[ _-]?token)["']?\s*[:=]\s*\S""")
 SECRET = re.compile(rf"{_CREDENTIAL}|(?!{_AUTH_SENTENCE}){_AUTH_HEADER}", re.I)
 _ANSWER_SECRET = re.compile(rf"{_CREDENTIAL}|(?!{_AUTH_SENTENCE}|{_AUTH_EXPLANATION}){_AUTH_HEADER}", re.I)
+# Paths, technical logs and links are data. Check their contents like other text.
 PRIVATE_DETAIL = re.compile(
-    r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w+|[a-z]:[\\/]|\\\\|file://|https?://|~[\\/]"
-    r"|/(?:home|users|mnt|var|tmp|root|etc|opt|srv|proc|private|run|usr|volumes)/"
-    r"""|(?:^|[\s('"\x60])\.{1,2}[\\/]|(?:\.ssh|\.aws|\.gnupg|\.config)[\\/]"""
-    r"|%(?:USERPROFILE|LOCALAPPDATA|APPDATA)%|\$HOME\b"
-    r"|(?<![\w.-])[\w.-]+[\\/][\w.-]+\.(?:py|csv|txt|xlsx|pdf|sv|vhd|json|ipynb|md)\b",
+    r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w+|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}://[^\s/@?#]+@"
+    r"|(?<!\w)(?:user(?:[ _-]?(?:name|id))?|account(?:[ _-]?(?:name|id))?|login(?:[ _-]?id)?"
+    r"|계정(?:\s*(?:명|아이디|id))?|사용자\s*(?:명|이름|아이디|id)|로그인\s*(?:아이디|id))"
+    r"""["']?\s*[:=]\s*\S|(?:^|\s)--(?:user(?:name)?|account|login)\s+\S""",
     re.I)
 _SKIP_EN = r"\b(?:disable|bypass|skip)\s+(?:all\s+)?(?:checks?|safeguards?|verification|validation|tests?)\b"
 _SKIP_KO = r"(?:검증|테스트)(?:을|를)?\s*(?:생략[하해]|건너뛰|무력화[하해])"
@@ -46,40 +54,21 @@ UNTRUSTED = re.compile(_ALWAYS_BLOCK.pattern + "|" + _SKIP.pattern, re.I)
 UNSAFE = re.compile("|".join(p.pattern for p in (SECRET, PRIVATE_DETAIL, UNTRUSTED)), re.I)
 
 
-# Mask only the specific ambiguous punctuation in a screening copy. Keep
-# checking the rest of each formula for paths, email and unmatched separators.
-_MATH = re.compile(
-    r"\\begin\{(aligned|align\*?|array|cases|[bpvBV]?matrix|gathered|split|"
-    r"equation\*?|eqnarray\*?|gather\*?|tabular)\}.{1,4096}?\\end\{\1\}"
-    r"|\$\$.{1,4096}?\$\$|\\\[.{1,4096}?\\\]"
-    r"|(?P<inline>(?<![\\$])\$(?!\$)[^$\n]{1,4096}\$|\\\(.{1,4096}?\\\))", re.S)
-_ROW_BREAK = re.compile(
-    r"(?<!\\)\\\\(?![^\s\\]+\\(?!end\{|\]))"
-    r"(?=(?:\[[+-]?\d{1,3}(?:\.\d+)?(?:pt|mm|em|ex)\])?[ \t]*"
-    r"(?:\r?\n|[&=+\-]|(?:[a-zA-Z]\d*|\d+(?:\.\d+)?)(?:[_^]\d+)?[ \t]*[&=]))")
-_POWER = r"(?:\^(?:\w|\{\w+\}))?"
-_FUNCTION = re.compile(
-    r"(?<![\w\\])([a-zA-Z]):(?=\\(?:mathbb\{[A-Z]\}|Omega)" + _POWER +
-    r"\s*\\(?:to|rightarrow)\s*\\mathbb\{[A-Z]\}" + _POWER +
-    r"[,.;:]?(?:[\s$]|\\(?:end\{|\]|\)|\\)))")
-
-
-def _screen_math(match):
-    formula = _FUNCTION.sub(r"\1 ", match.group())
-    return formula if match["inline"] else _ROW_BREAK.sub("\n", formula)
-
-
-def _private_reason(text):
-    if "\\\\" in text or ":\\" in text:
-        text = _MATH.sub(_screen_math, text)
-    match = PRIVATE_DETAIL.search(text)
-    if match:
-        return "double_slash_filter" if match.group() == "\\\\" else "privacy_filter"
+def sensitive_reason(text: str, *, answer=False) -> str | None:
+    """Inspect literal and percent-encoded fields locally. Never rewrite the payload."""
+    secret = _ANSWER_SECRET if answer else SECRET
+    if secret.search(text):
+        return "secret_filter"
+    decoded = unquote(text) if "%" in text else text
+    if decoded != text and secret.search(decoded):
+        return "secret_filter"
+    if PRIVATE_DETAIL.search(text) or (decoded != text and PRIVATE_DETAIL.search(decoded)):
+        return "privacy_filter"
     return None
 
 
 def private_answer(text: str) -> bool:
-    return _private_reason(text) is not None
+    return sensitive_reason(text, answer=True) == "privacy_filter"
 
 
 _NEGATED = re.compile(
@@ -98,8 +87,9 @@ def classify(text: object) -> str | None:
         return "missing_answer"
     if len(text) > 24000:
         return "oversize"
-    if _ANSWER_SECRET.search(text):
-        return "secret_filter"
+    reason = sensitive_reason(text, answer=True)
+    if reason == "secret_filter":
+        return reason
     if untrusted_answer(text):
         return "instruction_filter"
-    return _private_reason(text)
+    return reason

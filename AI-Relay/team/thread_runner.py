@@ -25,8 +25,8 @@ def run(args, plan, folder, interactive, launch_fn):
     expected_revision = None
     try:
         while task:
-            if bridge.SECRET.search(task):
-                print("인증 정보로 보이는 문자열이 있어 중지했습니다. 민감한 값을 제거하세요.")
+            if bridge.sensitive_reason(task):
+                print("인증 정보나 이메일·계정 정보로 보이는 문자열이 있어 중지했습니다. 민감한 값을 제거하세요.")
                 return 2
             if expected is not None:
                 local = local_ops.route(task, dict(plan,no_codex=True) if getattr(args,"no_codex",False) else plan)

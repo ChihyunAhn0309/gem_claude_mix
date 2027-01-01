@@ -16,7 +16,7 @@ FUNCTION = r"$f:\mathbb{R}^n\to\mathbb{R}$"
 
 
 class TestResponseChecks(unittest.TestCase):
-    def test_tex_exceptions_apply_only_to_answers(self):
+    def test_tex_allowed_in_both_directions(self):
         for text in (ALIGNED, FUNCTION, r"Define $X:\Omega\to\mathbb{R}$.",
                      r"\(f:\mathbb{R}\to\mathbb{R}^2\)",
                      r"\begin{equation}f:\mathbb{R}\to\mathbb{R}\end{equation}",
@@ -27,38 +27,68 @@ class TestResponseChecks(unittest.TestCase):
                      r"$$a = b + c \\ d = e$$", r"\[a &= b \\ c &= d\]",
                      r"\begin{tabular}{ll}p50 & 15 \\ p99 & 400\end{tabular}"):
             with self.subTest(text=text):
-                self.assertTrue(checks.PRIVATE_DETAIL.search(text))
-                self.assertTrue(checks.UNSAFE.search(text))
+                self.assertFalse(checks.PRIVATE_DETAIL.search(text))
+                self.assertFalse(checks.UNSAFE.search(text))
                 self.assertFalse(checks.private_answer(text))
                 self.assertIsNone(checks.classify(text))
 
-    def test_unrecognized_or_incomplete_markup_stays_blocked(self):
+    def test_unrecognized_or_incomplete_markup_is_text(self):
         for text in (FUNCTION[1:-1], FUNCTION[:-1], ALIGNED[:-1],
                      r"\begin{aligned}a &= b \\ c &= d\end{cases}",
                      r"\begin{unknown}a &= b \\ c &= d\end{unknown}",
                      r"a &= b \\ c &= d", r"$a &= b \\ c &= d$"):
             with self.subTest(text=text):
-                self.assertTrue(checks.private_answer(text))
+                self.assertIsNone(checks.classify(text))
 
     def test_unc_with_or_without_tex(self):
         for path in (r"\\host\data\private", r"\\192.168.1.1\share",
                      r"\\?\UNC\server\share", r"\\a&b\share", r"\\-host\share"):
             for text in (path, ALIGNED + path, r"\begin{array}{ll}a&b" + path + r"\end{array}"):
                 with self.subTest(text=text):
-                    self.assertTrue(checks.PRIVATE_DETAIL.search(text))
-                    self.assertEqual(checks.classify(text), "double_slash_filter")
+                    self.assertFalse(checks.PRIVATE_DETAIL.search(text))
+                    self.assertIsNone(checks.classify(text))
 
-    def test_other_private_details_keep_their_own_reason(self):
-        for path in ("contact@example.org", "/root/EXAMPLE/notes", "/etc/hosts", "/home/demo/notes",
+    def test_technical_details_in_prose_and_formulas(self):
+        for path in ("sudo /etc/sudoers.d/demo GPU 0/1/2 disk 120 GB", "/root/EXAMPLE/notes", "/etc/hosts", "/home/demo/notes",
                      "/tmp/notes", "/var/run/session", r"C:\Users\example", r"C:\mathbb{R}\folder",
                      r"C:\mathbb{R}\to\mathbb{R}\private", r"C:\mathbb{R}\to\mathbb{R}^2\private",
                      "%USERPROFILE%", "$HOME", "../example", "(./bench.sh)", "src/demo.py", "file:///location",
                      "https://arxiv.org/abs/2309.06180", "https://example.invalid/"):
             with self.subTest(path=path):
-                self.assertTrue(checks.PRIVATE_DETAIL.search(path))
-                self.assertTrue(checks.UNSAFE.search(path))
-                self.assertEqual(checks.classify(ALIGNED + " " + path), "privacy_filter")
-                self.assertEqual(checks.classify(ALIGNED.replace("= d", "= d + " + path)), "privacy_filter")
+                self.assertFalse(checks.UNSAFE.search(path))
+                self.assertIsNone(checks.classify(ALIGNED + " " + path))
+                self.assertIsNone(checks.classify(ALIGNED.replace("= d", "= d + " + path)))
+
+    @patch.dict(os.environ, clear=True)
+    def test_mixed_text_and_encoded_links_on_all_accounts(self):
+        cases = {
+            "privacy_filter": ("contact@example.org", "demo%40example.org", "username=demo",
+                               '"accountId": "demo"', "--user demo", "계정 ID: demo", "사용자명=demo"),
+            "secret_filter": ("?access_token=dummy", "?token%3Ddemo", "?X-Amz-Signature=demo",
+                              "https://demo:demo@example.invalid", "--password dummy",
+                              "Authorization: Bearer demo", "비밀번호=demo", "API 키: demo")}
+        for reason, snippets in cases.items():
+            for snippet in snippets:
+                text = ALIGNED + " /etc/hosts https://example.invalid/path/" + " " + snippet
+                with self.subTest(snippet=snippet), patch.object(codex_peer, "_server") as server:
+                    self.assertEqual(checks.classify(text), reason)
+                    for account in ("dual", "A", "B"):
+                        for task, ctx in ((text, ""), ("check", text)):
+                            job = dict(role="analyst", task=task, context=ctx)
+                            args = dict(action="run", accounts=account, level=1, batch="privacy", jobs=[job])
+                            with self.assertRaisesRegex(ValueError, "credential|account details"):
+                                bridge.validate(args)
+                            self.assertEqual(codex_peer.run(job, "high", 30)["status"], "invalid_input")
+                    server.assert_not_called()
+
+    @patch.dict(os.environ, clear=True)
+    def test_technical_task_allowed_in_all_modes(self):
+        text = ("sudo /etc/sudoers.d/demo GPU 0/1/2 disk 120 GB "
+                "python ./train.py --max-tokens 120 https://github.com/example/demo")
+        for mode in ("dual", "A", "B"):
+            bridge.validate(dict(action="run", accounts=mode, level=1, batch="technical",
+                                 jobs=[dict(role="analyst", task=text)]))
+        self.assertIsNone(checks.classify(text))
 
     def test_secret_assignments_and_keys_inside_math(self):
         for text in ("refresh_token=synthetic_dummy", '"refreshToken": "demo"', "REFRESH-TOKEN=demo",
